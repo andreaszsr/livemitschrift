@@ -42,7 +42,12 @@ if [ -n "$SSH_USER" ]; then
         i=$((i + 1)); [ $i -lt 30 ] || fail "Keine SSH-Verbindung als $SSH_USER nach 5 Minuten."
         sleep 10
     done
-    remote 'cd /opt/livemitschrift && sudo docker compose up -d' >/dev/null 2>&1 || fail "Anwendung konnte nicht gestartet werden."
+    # Right after boot SSH can answer before the Docker daemon is ready; retry for about a minute.
+    i=0
+    until remote 'cd /opt/livemitschrift && sudo docker compose up -d' >/dev/null 2>&1; do
+        i=$((i + 1)); [ $i -lt 12 ] || fail "Anwendung konnte nicht gestartet werden."
+        sleep 5
+    done
 fi
 
 wait_healthy() {
