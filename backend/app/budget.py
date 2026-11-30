@@ -2,7 +2,8 @@
 import asyncio
 import time
 from collections import OrderedDict
-from collections.abc import Hashable
+from collections.abc import Awaitable, Callable, Hashable
+from dataclasses import dataclass
 
 from starlette.responses import Response
 
@@ -26,11 +27,59 @@ class ByteBudget:
             self.changed.notify_all()
 
 
+@dataclass
+class SharedBody:
+    loading: asyncio.Task[bytes]
+    size: int
+    users: int = 0
+
+
+class SharedBodies:
+    """A whole lecture opens the same page at once: concurrent deliveries of one body
+    share a single copy, which is charged to the budget once."""
+    def __init__(self, budget: ByteBudget, wait_seconds: float = 1) -> None:
+        self.budget, self.wait_seconds = budget, wait_seconds
+        self.bodies: dict[Hashable, SharedBody] = {}
+
+    async def acquire(self, key: Hashable, size: int, load: Callable[[], Awaitable[bytes]]) -> bytes:
+        """TimeoutError when the budget stays exhausted. Every success needs one release(key)."""
+        body = self.bodies.get(key)
+        if body is None:
+            body = self.bodies[key] = SharedBody(asyncio.create_task(self.load(size, load)), size)
+        body.users += 1
+        try:
+            return await asyncio.shield(body.loading)
+        except BaseException:
+            await asyncio.shield(self.release(key))
+            raise
+
+    async def load(self, size: int, load: Callable[[], Awaitable[bytes]]) -> bytes:
+        # Short, because waiting requests hold handler slots; viewers retry.
+        await asyncio.wait_for(self.budget.acquire(size), self.wait_seconds)
+        try:
+            return await load()
+        except BaseException:
+            await asyncio.shield(self.budget.release(size))
+            raise
+
+    async def release(self, key: Hashable) -> None:
+        body = self.bodies[key]
+        body.users -= 1
+        if body.users:
+            return
+        del self.bodies[key]
+        try:
+            await body.loading  # unfinished when all its users were cancelled
+        except Exception:
+            return  # load() has returned the bytes already
+        await self.budget.release(body.size)
+
+
 class BudgetedResponse(Response):
-    """Returns its bytes to the budget once sent, aborted or timed out."""
-    def __init__(self, content: bytes, budget: ByteBudget, acquired: int, seconds: float = 120, **kwargs) -> None:
+    """Releases its body once sent, aborted or timed out."""
+    def __init__(self, content: bytes, release: Callable[[], Awaitable[None]], seconds: float = 120, **kwargs) -> None:
         super().__init__(content, **kwargs)
-        self.budget, self.acquired, self.seconds = budget, acquired, seconds
+        self.release, self.seconds = release, seconds
 
     async def __call__(self, scope, receive, send) -> None:
         try:
@@ -39,7 +88,7 @@ class BudgetedResponse(Response):
         except TimeoutError:
             pass
         finally:
-            await asyncio.shield(self.budget.release(self.acquired))
+            await asyncio.shield(self.release())
 
 
 class RecentFailures:

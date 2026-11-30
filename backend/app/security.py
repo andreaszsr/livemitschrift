@@ -12,6 +12,8 @@ from starlette.responses import JSONResponse
 from .settings import Settings
 
 
+# Responses being prepared or sent. Memory they hold is bounded separately (ByteBudget).
+MAX_ACTIVE_HTTP = 256
 STATIC_PREFIXES = ('/icons/', '/build/', '/core/', '/pdfjs/', '/pdf/', '/ui/')
 
 
@@ -103,12 +105,19 @@ class PublicGuard:
                 return
             self.connections += 1; self.readers += int(is_reader)
         else:
-            if self.http_active >= 256 or not self.global_http.allow() or not buckets[0].allow():
+            if self.http_active >= MAX_ACTIVE_HTTP or not self.global_http.allow() or not buckets[0].allow():
                 await self.reject(scope, receive, send, 429)
                 return
             self.http_active += 1
+        acquired = False
         async def protected_send(message):
+            nonlocal acquired
             if message['type'] == 'http.response.start':
+                # Slots bound concurrent work. Sending is not work: a slow reader
+                # must not keep others from being served.
+                if acquired:
+                    acquired = False
+                    self.http_slots.release()
                 original = {key.decode('latin1').lower(): value.decode('latin1') for key, value in message.get('headers', [])}
                 original.update(self.headers)
                 websocket_origin = ('wss' if scope['scheme'] == 'https' else 'ws') + '://' + canonical_host
@@ -120,7 +129,6 @@ class PublicGuard:
                 original.setdefault('cache-control', 'no-cache' if static else 'no-store')
                 message['headers'] = [(key.encode('latin1'), value.encode('latin1')) for key, value in original.items()]
             await send(message)
-        acquired = False
         try:
             if kind == 'http':
                 try:
