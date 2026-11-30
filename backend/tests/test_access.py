@@ -176,3 +176,18 @@ def test_shared_page_encoding_is_reused_until_revision_changes(tmp_path, monkeyp
             reader.send_json({'type':'subscribe','pageId':'a','request':1})
             assert receive_value(reader)['page']['strokes']==[]
         assert calls==['a','a']
+
+
+def test_disconnect_before_authentication_never_reaches_the_publisher(tmp_path, monkeypatch):
+    results = []
+    authenticate = PublisherAccess.authenticate
+
+    async def recorded(self, websocket):
+        results.append(await authenticate(self, websocket))
+        return results[-1]
+
+    monkeypatch.setattr(PublisherAccess, 'authenticate', recorded)
+    with TestClient(create_app(tmp_path, access=PublisherAccess(TEST_KEY))) as client:
+        with client.websocket_connect('wss://testserver/ws/sync/v2/publish') as socket:
+            socket.close()
+    assert results == [None]

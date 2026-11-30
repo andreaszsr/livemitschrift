@@ -104,7 +104,7 @@ class PublisherAccess:
                 raise HTTPException(403, "Publishing requires HTTPS/WSS.")
             frame = await asyncio.wait_for(websocket.receive(), timeout=5)
             if frame["type"] == "websocket.disconnect":
-                return False
+                return None
             text = frame.get("text")
             if not isinstance(text, str) or len(text.encode("utf-8")) > 256:
                 raise ValueError("Invalid authentication frame.")
