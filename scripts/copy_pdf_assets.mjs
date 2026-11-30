@@ -31,6 +31,9 @@ for (const name of ["pdfjs-dist", "pdf-lib", "@pdf-lib/fontkit", "@pdf-lib/stand
   await mkdir(destination, { recursive: true });
   const metadata = require(join(directory, "package.json"));
   await writeFile(join(destination, "package.txt"), `${name} ${metadata.version}\nLicense: ${metadata.license}\n`);
+  // Image scanners find packages by their package.json; without it they miss the browser code.
+  const {version, license} = metadata;
+  await writeFile(join(destination, "package.json"), JSON.stringify({name, version, license}, null, 2) + "\n");
   for (const file of await readdir(directory)) {
     if (/^(license|copying|copyright|notice)/i.test(file)) {
       await cp(join(directory, file), join(destination, file), { recursive: true });
