@@ -30,6 +30,8 @@ single authoritative writer per notebook. This is a small self-hosted service; o
   authentication precedes notebook content. Frame/transfer/page/PDF sizes, queues,
   connection counts, request rates and database growth are bounded. These controls
   reduce resource abuse; they do not provide DDoS protection.
+- One client address can hold only a share of the connections, and sockets waiting
+  for publisher authentication are bounded (32, 8 per client).
 - Handler slots are released when a response starts, and HTTP connections without
   progress are aborted, so slow readers do not keep others from being served.
 - PDF pages are extracted in short-lived child processes with memory, CPU and time

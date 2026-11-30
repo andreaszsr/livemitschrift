@@ -35,6 +35,9 @@ class Settings:
     max_notebooks: int = 128
     max_notebooks_per_user: int = 20
     max_bytes_per_user: int = 1024**3
+    # Share of readers, WebSockets and active responses one client address may hold.
+    # Below 100 % no single client can shut out all others; a whole lecture may share an address (NAT).
+    client_share_percent: int = 75
 
     @classmethod
     def configured(cls) -> 'Settings':
@@ -56,7 +59,8 @@ class Settings:
                    max_database_bytes=bounded_integer('LIVEMITSCHRIFT_MAX_DATABASE_BYTES', 4 * 1024**3, 1_048_576, 64 * 1024**3),
                    max_notebooks=bounded_integer('LIVEMITSCHRIFT_MAX_NOTEBOOKS', 128, 1, 1000),
                    max_notebooks_per_user=bounded_integer('LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER', 20, 1, 1000),
-                   max_bytes_per_user=bounded_integer('LIVEMITSCHRIFT_MAX_BYTES_PER_USER', 1024**3, 1_048_576, 64 * 1024**3))
+                   max_bytes_per_user=bounded_integer('LIVEMITSCHRIFT_MAX_BYTES_PER_USER', 1024**3, 1_048_576, 64 * 1024**3),
+                   client_share_percent=bounded_integer('LIVEMITSCHRIFT_CLIENT_SHARE_PERCENT', 75, 1, 100))
 
     @property
     def allowed_hosts(self) -> set[str]:

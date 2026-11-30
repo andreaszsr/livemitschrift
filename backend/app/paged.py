@@ -374,8 +374,7 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
 
     @app.websocket("/ws/sync/v2/publish")
     async def publish(socket: WebSocket) -> None:
-        await socket.accept()
-        publisher = await access.authenticate(socket)
+        publisher = await access.admit(socket)
         if publisher is None:
             return
         stage = None

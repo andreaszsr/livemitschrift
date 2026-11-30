@@ -1,7 +1,7 @@
 """ASGI guards also cover WebSockets, before application allocation/parsing."""
 import base64
 import asyncio
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 import hashlib
 import ipaddress
 import time
@@ -33,10 +33,42 @@ class Bucket:
         return True
 
 
+def client_key(address: str) -> str:
+    """One client: an IPv4 address, or the /64 network an IPv6 host may choose addresses from."""
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if parsed.version == 4:
+        return str(parsed)
+    if parsed.ipv4_mapped:
+        return str(parsed.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(parsed) >> 64 << 64, 64)))
+
+
+class ClientShares:
+    """Connections per client, limited to a share of each total."""
+    def __init__(self, percent: int):
+        self.percent = percent
+        self.held: Counter[tuple[str, str]] = Counter()
+
+    def allows(self, kind: str, client: str, total: int) -> bool:
+        return self.held[kind, client] < max(1, total * self.percent // 100)
+
+    def add(self, kind: str, client: str) -> None:
+        self.held[kind, client] += 1
+
+    def remove(self, kind: str, client: str) -> None:
+        self.held[kind, client] -= 1
+        if not self.held[kind, client]:
+            del self.held[kind, client]
+
+
 class PublicGuard:
     def __init__(self, app, settings: Settings, import_map: str):
         self.app, self.settings = app, settings
         self.connections = self.readers = self.http_active = 0
+        self.shares = ClientShares(settings.client_share_percent)
         self.peers: OrderedDict[str, tuple[Bucket, Bucket]] = OrderedDict()
         self.global_http = Bucket(500, 3000)
         self.http_slots = asyncio.Semaphore(settings.max_http)
@@ -93,22 +125,26 @@ class PublicGuard:
             if not health:
                 await self.reject(scope, receive, send, 403)
                 return
-        peer = scope.get('client', ('unknown',))[0]
+        peer = client_key(scope.get('client', ('unknown',))[0])
         buckets = self.peers.pop(peer, None) or (Bucket(200, 2000), Bucket(2, 150))
         self.peers[peer] = buckets
         while len(self.peers) > 1024:
             self.peers.popitem(last=False)
         is_reader = kind == 'websocket' and '/view/' in scope['path']
         if kind == 'websocket':
-            if not buckets[1].allow() or self.connections >= self.settings.max_connections or (is_reader and self.readers >= self.settings.max_readers):
+            if not buckets[1].allow() or self.connections >= self.settings.max_connections or (is_reader and self.readers >= self.settings.max_readers) \
+                    or not self.shares.allows('websocket', peer, self.settings.max_connections) or (is_reader and not self.shares.allows('reader', peer, self.settings.max_readers)):
                 await self.reject(scope, receive, send, 503)
                 return
             self.connections += 1; self.readers += int(is_reader)
         else:
-            if self.http_active >= MAX_ACTIVE_HTTP or not self.global_http.allow() or not buckets[0].allow():
+            if self.http_active >= MAX_ACTIVE_HTTP or not self.shares.allows('http', peer, MAX_ACTIVE_HTTP) or not self.global_http.allow() or not buckets[0].allow():
                 await self.reject(scope, receive, send, 429)
                 return
             self.http_active += 1
+        held = ('websocket', 'reader') if is_reader else (kind,)
+        for share in held:
+            self.shares.add(share, peer)
         acquired = False
         async def protected_send(message):
             nonlocal acquired
@@ -139,6 +175,8 @@ class PublicGuard:
                     return
             await self.app(scope, receive, protected_send)
         finally:
+            for share in held:
+                self.shares.remove(share, peer)
             if acquired:
                 self.http_slots.release()
             if kind == 'websocket':
