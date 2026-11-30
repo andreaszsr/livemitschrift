@@ -15,6 +15,7 @@ from app.page_store import PageStore
 from app.notebook import Snapshot
 from app.page_store import Recovery, metadata, MAX_FRAME_BYTES
 from app.paged import Transfers
+from app.pdf_extract import ExtractionFailed
 from app.room import ProtocolError
 from fixtures import IDENTITY, SECRET, snapshot, stroke
 
@@ -208,6 +209,49 @@ def test_single_pdf_page_preserves_crop_rotation_and_does_not_return_other_pages
         assert list(extracted.pages[0].cropbox) == [40, 60, 840, 660]
         assert client.get(f'/api/notebook/{IDENTITY}/pdf/{asset}/page/1').status_code == 404
         assert hello_assets_after_reconnect(client, asset)
+
+
+def published_pdf(client, publisher, data):
+    asset = hashlib.sha256(data).hexdigest()
+    state = snapshot(); state['notebook']['topics'][0]['pages'][1]['background'] = {'assetId': asset, 'name': 'slides.pdf', 'pageNumber': 1, 'width': 600, 'height': 800}
+    hello(publisher)
+    assert client.post(f'/api/sync/pdf/{asset}', headers={'Authorization': f'Bearer {SECRET}'}, content=data).status_code == 200
+    recover(publisher, state)
+    return f'/api/notebook/{IDENTITY}/pdf/{asset}/page/1'
+
+
+def test_failed_pdf_extraction_is_not_repeated_by_readers(tmp_path, monkeypatch):
+    calls = []
+
+    def failing(data, number):
+        calls.append(number)
+        raise ExtractionFailed()
+
+    monkeypatch.setattr('app.paged.extract_page', failing)
+    with TestClient(create_app(tmp_path)) as client, connect(client, '/ws/sync/v2/publish') as publisher:
+        url = published_pdf(client, publisher, b'%PDF-broken')
+        assert [client.get(url).status_code for _ in range(3)] == [422, 422, 422]
+    assert calls == [1]
+
+
+def test_unavailable_child_process_is_temporary(tmp_path, monkeypatch):
+    def failing(data, number):
+        raise OSError('no process')
+
+    monkeypatch.setattr('app.paged.extract_page', failing)
+    with TestClient(create_app(tmp_path)) as client, connect(client, '/ws/sync/v2/publish') as publisher:
+        url = published_pdf(client, publisher, b'%PDF-any')
+        assert [client.get(url).status_code for _ in range(2)] == [503, 503]
+
+
+def test_cached_pages_above_the_size_limit_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr('app.paged.MAX_PDF_PAGE_BYTES', 100)
+    with TestClient(create_app(tmp_path)) as client, connect(client, '/ws/sync/v2/publish') as publisher:
+        url = published_pdf(client, publisher, b'%PDF-any')
+        asset = url.split('/')[-3]
+        with sqlite3.connect(tmp_path / 'notebooks.sqlite3') as db:
+            db.execute('INSERT INTO pdf_pages VALUES(?,?,?,?)', (IDENTITY, asset, 1, b'x' * 101))
+        assert client.get(url).status_code == 422
 
 
 def hello_assets_after_reconnect(client, asset):

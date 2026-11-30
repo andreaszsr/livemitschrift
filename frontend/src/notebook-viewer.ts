@@ -5,6 +5,7 @@ import { NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
 import { addZoomLockAction, button, escapeHtml, icon, ImageLayer, TextLayer, Toolbar, ViewportZoom, zoomControls } from '@livemitschrift/ui';
 import { PagedConnection } from './paged-connection.js';
 import type { ViewerState } from './viewer-state.js';
+import { retryWhileBusy } from './busy-retry.js';
 import { followScrollTop } from './follow-position.js';
 import {exportFilename, loadExportTopic} from './topic-export.js';
 import { mergeNotes, NoteStore, pageNotes, parseNotes, serializeNotes } from './student-notes.js';
@@ -60,7 +61,7 @@ const renderer = new ViewportInkRenderer(element<HTMLCanvasElement>('page'), pap
     if (!follow)
         persist();
 } });
-async function readPdf(asset: string, page = 1): Promise<Uint8Array> { const response = await fetch(`/api/notebook/${identity}/pdf/${asset}/page/${page}`); if (!response.ok)
+async function readPdf(asset: string, page = 1): Promise<Uint8Array> { const response = await retryWhileBusy(() => fetch(`/api/notebook/${identity}/pdf/${asset}/page/${page}`)); if (!response.ok)
     throw new Error(`PDF nicht verfügbar (${response.status}).`); return new Uint8Array(await response.arrayBuffer()); }
 // Page images load straight from the server, below the ink canvas.
 const images = new ImageLayer(paper, element('page'), async asset => `/api/notebook/${identity}/image/${asset}`);
@@ -268,13 +269,7 @@ async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> 
         controller.signal.throwIfAborted();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
-            let response = await fetch(path, {signal: controller.signal, cache: 'no-store'});
-            // Many students export at once after a lecture: wait briefly when the server is busy.
-            for (let attempt = 0; response.status === 503 && attempt < 4; attempt++) {
-                await new Promise(resolve => window.setTimeout(resolve, 1000 + attempt * 1500 + Math.random() * 1000));
-                controller.signal.throwIfAborted();
-                response = await fetch(path, {signal: controller.signal, cache: 'no-store'});
-            }
+            const response = await retryWhileBusy(() => fetch(path, {signal: controller.signal, cache: 'no-store'}), controller.signal);
             if (!response.ok) throw new Error(response.status === 429 || response.status === 503 ? 'Der Server ist gerade ausgelastet. Bitte den Export später erneut starten.' : 'Eine Seite konnte nicht geladen werden. Bitte den Export erneut starten.');
             // Read the body before clearing its timeout, including slow downloads.
             const data = await response.arrayBuffer();

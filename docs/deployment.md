@@ -214,9 +214,11 @@ Restart closes existing publisher sessions; notebook reader links are unchanged.
 ## Limits and monitoring
 
 Defaults: 96 readers, 128 total WebSockets, 32 active HTTP handlers, two PDF
-extractions, two concurrent page exports (10 s queue, then HTTP 503 with
-`Retry-After`), 128 notebooks and a 4 GiB SQLite limit. PDFs may be up to 50 MB;
-each notebook holds at most 128 PDFs and 500 MB of PDF data, plus up to 500 MB of
+extractions (child processes limited to 512 MB, 15 s CPU and 30 s in total), 256 MB
+of PDF pages being sent, two concurrent page exports (10 s queue, then HTTP 503
+with `Retry-After`), 128 notebooks and a 4 GiB SQLite limit. PDFs may be up to 50 MB;
+a single extracted page at most 25 MB (readers of a larger page see the ink without
+the slide); each notebook holds at most 128 PDFs and 500 MB of PDF data, plus up to 500 MB of
 cached single-page extracts. Page images may be up to 10 MB and 4096 px per side;
 each notebook holds at most 2000 images and 500 MB of image data, and a page at
 most 50 images. Per-client queues and request rates are bounded;
