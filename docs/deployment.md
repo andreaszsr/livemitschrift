@@ -228,7 +228,8 @@ application bounds, not a guarantee against denial of service.
 
 Override `LIVEMITSCHRIFT_MAX_CONNECTIONS`, `LIVEMITSCHRIFT_MAX_READERS`,
 `LIVEMITSCHRIFT_MAX_HTTP`, `LIVEMITSCHRIFT_MAX_DATABASE_BYTES` or
-`LIVEMITSCHRIFT_MAX_NOTEBOOKS` in a Compose override when necessary. Keep enough
+`LIVEMITSCHRIFT_MAX_NOTEBOOKS` in a Compose override when necessary. The transport
+limit follows from them (WebSockets plus HTTP handlers). Keep enough
 memory for decoded ink, transient transfers, PDF extraction and SQLite. Monitor
 `docker stats`, free disk space, backup success and health. The default container
 memory caps are 1 GB backend (large PDFs are parsed in memory) and 128 MB proxy. A 2 GB VPS also needs OS/Docker
