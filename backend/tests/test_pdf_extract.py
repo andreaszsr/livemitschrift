@@ -7,7 +7,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DictionaryObject, NameObject, StreamObject
 
 from app import pdf_extract
-from app.budget import BudgetedResponse, ByteBudget, RecentFailures
+from app.budget import BudgetedResponse, ByteBudget, RecentFailures, SharedBodies
 
 
 def document(pages=2):
@@ -115,12 +115,60 @@ def test_response_always_returns_its_bytes(outcome):
             if outcome == 'slow':
                 await asyncio.sleep(10)
 
-        response = BudgetedResponse(b'data', budget, 4, seconds=.05)
+        response = BudgetedResponse(b'data', lambda: budget.release(4), seconds=.05)
         try:
             await response({'type': 'http'}, None, send)
         except OSError:
             assert outcome == 'aborted'
         assert budget.free == 10
+    asyncio.run(scenario())
+
+
+def test_concurrent_deliveries_share_one_copy_charged_once():
+    async def scenario():
+        budget, calls = ByteBudget(10), []
+        bodies = SharedBodies(budget, wait_seconds=.05)
+
+        async def load():
+            calls.append(1)
+            await asyncio.sleep(.01)
+            return b'x' * 8
+
+        results = await asyncio.gather(*(bodies.acquire('page', 8, load) for _ in range(50)))
+        assert len(calls) == 1 and budget.free == 2 and all(result is results[0] for result in results)
+        with pytest.raises(TimeoutError):
+            await bodies.acquire('other', 8, load)
+        for _ in range(49):
+            await bodies.release('page')
+        assert budget.free == 2  # the last delivery still holds it
+        await bodies.release('page')
+        assert budget.free == 10 and not bodies.bodies
+    asyncio.run(scenario())
+
+
+def test_failed_and_cancelled_loads_return_their_bytes():
+    async def scenario():
+        budget = ByteBudget(10)
+        bodies = SharedBodies(budget)
+
+        async def failing():
+            raise ValueError
+
+        with pytest.raises(ValueError):
+            await bodies.acquire('page', 8, failing)
+        assert budget.free == 10 and not bodies.bodies
+
+        async def slow():
+            await asyncio.sleep(.05)
+            return b'data'
+
+        reader = asyncio.create_task(bodies.acquire('page', 8, slow))
+        await asyncio.sleep(.01)
+        reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reader
+        await asyncio.sleep(.1)
+        assert budget.free == 10 and not bodies.bodies
     asyncio.run(scenario())
 
 

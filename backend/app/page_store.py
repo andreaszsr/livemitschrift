@@ -335,6 +335,11 @@ class PageStore:
             raise ProtocolError("Damaged server resource.")
         return row[0] if row else None
 
+    def asset_size(self, identity: str, asset_id: str, kind: str) -> int | None:
+        with self.connect() as db:
+            row = db.execute("SELECT length(data) FROM assets WHERE identity=? AND asset_id=? AND kind=?", (identity, asset_id, kind)).fetchone()
+        return row[0] if row else None
+
     def put_asset(self, identity: str, asset_id: str, data: bytes, kind: str = "pdf", owner_id: int | None = None,
                   max_owned: int | None = None, max_owner_bytes: int | None = None) -> None:
         """Store a content-addressed PDF or image; PDFs and images have separate budgets.

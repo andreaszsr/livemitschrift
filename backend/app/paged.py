@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from .protocol import text_message, SESSION_PATTERN, MAX_PDF_BYTES, MAX_IMAGE_BYTES
-from .budget import BudgetedResponse, ByteBudget, RecentFailures
+from .budget import BudgetedResponse, ByteBudget, RecentFailures, SharedBodies
 from .images import valid_image
 from .pdf_extract import ExtractionFailed, MAX_PAGE_BYTES as MAX_PDF_PAGE_BYTES, extract_page
 from .notebook import NotebookRoom, Snapshot, Page, Stroke, EditEvent, event_adapter, Viewport, Pointer
@@ -205,8 +205,15 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
     # Large PDFs are parsed in memory; two extractions bound peak memory.
     pdf_slots = asyncio.Semaphore(2)
     pdf_failures = RecentFailures()
-    # Extracted pages stay in memory until they are sent.
-    pdf_budget = ByteBudget(256_000_000)
+    # Extracted pages and images stay in memory until they are sent.
+    bodies = SharedBodies(ByteBudget(256_000_000))
+
+    async def shared_body(key: tuple, size: int, load: Callable[[], Awaitable[bytes]]) -> bytes:
+        try:
+            return await bodies.acquire(key, size, load)
+        except TimeoutError:
+            raise HTTPException(503, "Delivery busy; retry shortly.", headers={"Retry-After": "2"}) from None
+
     export_slots = asyncio.Semaphore(2)
 
     class PageExportResponse(Response):
@@ -671,23 +678,31 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
                 return page
         return await asyncio.to_thread(read)
 
-    def page_image(identity: str, asset_id: str) -> tuple[bytes, str]:
+    def page_image_size(identity: str, asset_id: str) -> int:
         # Only images that a page of this notebook currently shows are served.
         state = store.structure(identity)
         if not state or not any(i["assetId"] == asset_id for t in state["notebook"]["topics"] for p in t["pages"] for i in p.get("images", [])):
             raise HTTPException(404, "Image unavailable.")
-        data = store.asset(identity, asset_id, "image")
-        media_type = valid_image(data) if data is not None else None
-        if media_type is None:
+        size = store.asset_size(identity, asset_id, "image")
+        if size is None:
             raise HTTPException(404, "Image unavailable.")
-        return data, media_type
+        return size
 
     @app.get("/api/notebook/{identity}/image/{asset_id}")
     async def download_image(identity: str, asset_id: str) -> Response:
         if not re.fullmatch(SESSION_PATTERN, identity) or not re.fullmatch(SESSION_PATTERN, asset_id):
             raise HTTPException(404, "Unknown image.")
-        data, media_type = await asyncio.to_thread(page_image, identity, asset_id)
-        return Response(data, media_type=media_type, headers={"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{asset_id}"', "X-Content-Type-Options": "nosniff"})
+        size = await asyncio.to_thread(page_image_size, identity, asset_id)
+
+        async def load() -> bytes:
+            data = await durable_io(store.asset, identity, asset_id, "image")
+            if data is None or valid_image(data) is None:
+                raise HTTPException(404, "Image unavailable.")
+            return data
+
+        key = (identity, asset_id)
+        data = await shared_body(key, size, load)
+        return BudgetedResponse(data, lambda: bodies.release(key), media_type=valid_image(data), headers={"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{asset_id}"', "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/notebook/{identity}/pdf/{asset_id}/page/{number}")
     async def download_page(identity: str, asset_id: str, number: int) -> Response:
@@ -695,43 +710,40 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
             raise HTTPException(404, "Unknown PDF page.")
         failure = HTTPException(422, "PDF page cannot be extracted.")
         headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{asset_id}-{number}"', "X-Content-Type-Options": "nosniff"}
-        async def reserve(size: int) -> None:
+        body_key = (identity, asset_id, number)
+
+        async def page_body(size: int, extracted: bytes | None = None) -> bytes:
             if size > MAX_PDF_PAGE_BYTES:  # cached by an earlier release
                 raise failure
-            try:
-                await asyncio.wait_for(pdf_budget.acquire(size), 10)
-            except TimeoutError:
-                raise HTTPException(503, "PDF delivery busy; retry shortly.", headers={"Retry-After": "2"}) from None
+
+            async def load() -> bytes:
+                return extracted if extracted is not None else await durable_io(cached_pdf_page, identity, asset_id, number)
+
+            return await shared_body(body_key, size, load)
 
         key = (asset_id, number)  # content-addressed: the same bytes fail in every notebook
         size = await asyncio.to_thread(pdf_page_size, identity, asset_id, number)
-        data = None
         if size is not None:
-            await reserve(size)
+            data = await page_body(size)
         else:
             if key in pdf_failures:
                 raise failure
             async with pdf_slots:
                 # Another reader may have extracted it, or failed, while this one waited.
                 size = await asyncio.to_thread(pdf_page_size, identity, asset_id, number)
+                extracted = None
                 if size is None:
                     if key in pdf_failures:
                         raise failure
                     try:
                         # Cancellation must finish the worker before the slot is reused.
-                        data = await durable_io(extract_pdf_page, identity, asset_id, number)
+                        extracted = await durable_io(extract_pdf_page, identity, asset_id, number)
                     except ExtractionFailed as error:
                         pdf_failures.add(key)
                         raise failure from error
                     except OSError as error:
                         raise HTTPException(503, "PDF extraction unavailable; retry shortly.", headers={"Retry-After": "2"}) from error
-                    size = len(data)
+                    size = len(extracted)
                 # Inside the slot: at most two extracts exist outside the budget.
-                await reserve(size)
-        try:
-            if data is None:
-                data = await durable_io(cached_pdf_page, identity, asset_id, number)
-            return BudgetedResponse(data, pdf_budget, size, media_type="application/pdf", headers=headers)
-        except BaseException:
-            await asyncio.shield(pdf_budget.release(size))
-            raise
+                data = await page_body(size, extracted)
+        return BudgetedResponse(data, lambda: bodies.release(body_key), media_type="application/pdf", headers=headers)
