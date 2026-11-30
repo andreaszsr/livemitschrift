@@ -32,6 +32,9 @@ def main(argv: list[str] | None = None, directory: Path | None = None) -> None:
     commands.add_parser('notebooks', help='Notizbücher mit Eigentümern auflisten')
     transfer = commands.add_parser('transfer', help='Notizbuch einer anderen Person übertragen')
     transfer.add_argument('identity', help='Notizbuch-Kennung (mindestens 8 Zeichen)'); transfer.add_argument('username')
+    commands.add_parser('uploads', help='Dateien ohne veröffentlichtes Notizbuch auflisten')
+    remove = commands.add_parser('remove-uploads', help='Solche Dateien löschen (nicht während eine Person gerade erstmals veröffentlicht)')
+    remove.add_argument('identity', help='Vollständige Kennung aus der Liste')
     args = parser.parse_args(argv)
 
     settings = Settings.configured()
@@ -43,7 +46,7 @@ def main(argv: list[str] | None = None, directory: Path | None = None) -> None:
         elif args.command == 'list':
             for user in accounts.users():
                 state = 'gesperrt' if user['disabled'] else user['role']
-                print(f"{user['username']:<20} {user['name']:<28} {state:<9} Schlüssel: {user['keys']}  Notizbücher: {user['notebooks']}")
+                print(f"{user['username']:<20} {user['name']:<28} {state:<9} Schlüssel: {user['keys']}  Notizbücher: {user['notebooks']}  Dateien: {user['bytes'] // 1_000_000} MB")
         elif args.command in ('disable', 'enable'):
             accounts.set_disabled(args.username, args.command == 'disable')
             print('Gesperrt.' if args.command == 'disable' else 'Freigegeben.')
@@ -63,6 +66,12 @@ def main(argv: list[str] | None = None, directory: Path | None = None) -> None:
         elif args.command == 'transfer':
             identity = accounts.transfer(args.identity, args.username)
             print(f'{identity[:12]} gehört jetzt {args.username}.')
+        elif args.command == 'uploads':
+            for upload in accounts.store.unpublished_uploads():
+                print(f"{upload['identity']}  {upload['owner'] or '(ohne Eigentümer)':<20} {when(upload['created']):<16}  {upload['bytes'] // 1_000_000} MB")
+        elif args.command == 'remove-uploads':
+            accounts.store.remove_unpublished(args.identity)
+            print('Gelöscht.')
     except ValueError as error:
         raise SystemExit(f'Fehler: {error}') from None
 

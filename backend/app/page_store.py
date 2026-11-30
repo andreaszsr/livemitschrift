@@ -4,6 +4,7 @@ import json
 import sqlite3
 import os
 import tempfile
+import time
 from typing import Any
 from contextlib import contextmanager
 from collections.abc import Iterator
@@ -91,6 +92,9 @@ class PageStore:
             # unchanged, so a 0.2 server can still open the database after a rollback.
             if "kind" not in {row[1] for row in db.execute("PRAGMA table_info(assets)")}:
                 db.execute("ALTER TABLE assets ADD COLUMN kind TEXT NOT NULL DEFAULT 'pdf'")
+            # Additive: uploads precede the first publication of a notebook. A reservation
+            # gives such an identity its owner, so the account's quotas apply from the start.
+            db.execute("CREATE TABLE IF NOT EXISTS reservations(identity TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, created INTEGER NOT NULL)")
             db.execute("PRAGMA user_version=2")
 
     @contextmanager
@@ -165,8 +169,37 @@ class PageStore:
 
     def owner(self, identity: str) -> int | None:
         with self.connect() as db:
-            row = db.execute("SELECT owner_id FROM notebooks WHERE identity=?", (identity,)).fetchone()
+            return self._owner(db, identity)
+
+    @staticmethod
+    def _owner(db: sqlite3.Connection, identity: str) -> int | None:
+        """Owner of a published notebook, or of the uploads that precede its publication."""
+        row = db.execute("SELECT owner_id FROM notebooks WHERE identity=? UNION ALL SELECT owner_id FROM reservations WHERE identity=? LIMIT 1", (identity, identity)).fetchone()
         return row[0] if row else None
+
+    @staticmethod
+    def _owned(db: sqlite3.Connection, owner_id: int, besides: str) -> int:
+        """Notebooks and reserved identities of an account, not counting `besides`."""
+        return db.execute("SELECT (SELECT count(*) FROM notebooks WHERE owner_id=? AND identity<>?) + (SELECT count(*) FROM reservations WHERE owner_id=? AND identity<>?)",
+                          (owner_id, besides, owner_id, besides)).fetchone()[0]
+
+    @staticmethod
+    def _stored_bytes(db: sqlite3.Connection, owner_id: int) -> int:
+        """PDF and image bytes of an account. Disposable page extracts do not count."""
+        return db.execute("SELECT COALESCE(sum(length(data)),0) FROM assets WHERE identity IN "
+                          "(SELECT identity FROM notebooks WHERE owner_id=? UNION SELECT identity FROM reservations WHERE owner_id=?)", (owner_id, owner_id)).fetchone()[0]
+
+    def stored_bytes(self, owner_id: int) -> int:
+        with self.connect() as db:
+            return self._stored_bytes(db, owner_id)
+
+    def cache_pdf_page(self, identity: str, asset_id: str, number: int, data: bytes) -> None:
+        """Keep an extract if there is room. Readers must not fill the space needed for notes."""
+        with self.connect() as db:
+            size = db.execute("SELECT COALESCE(sum(length(data)),0) FROM pdf_pages WHERE identity=?", (identity,)).fetchone()[0]
+            used = (db.execute("PRAGMA page_count").fetchone()[0] - db.execute("PRAGMA freelist_count").fetchone()[0]) * db.execute("PRAGMA page_size").fetchone()[0]
+            if size + len(data) <= MAX_NOTEBOOK_ASSET_BYTES and used + len(data) <= self.max_bytes * 3 // 4:
+                db.execute("INSERT OR IGNORE INTO pdf_pages VALUES(?,?,?,?)", (identity, asset_id, number, data))
 
     def claim(self, identity: str, user_id: int) -> None:
         """Give an existing ownerless notebook (created before accounts existed) to its first publisher."""
@@ -187,7 +220,7 @@ class PageStore:
             if not db.execute("SELECT 1 FROM notebooks WHERE identity=?", (identity,)).fetchone():
                 if db.execute("SELECT count(*) FROM notebooks").fetchone()[0] >= self.max_notebooks:
                     raise ProtocolError("Server notebook quota reached.")
-                if owner_id is not None and max_owned is not None and db.execute("SELECT count(*) FROM notebooks WHERE owner_id=?", (owner_id,)).fetchone()[0] >= max_owned:
+                if owner_id is not None and max_owned is not None and self._owned(db, owner_id, identity) >= max_owned:
                     raise QuotaExceeded("Personal notebook quota reached.")
             row = db.execute("SELECT sequence,head,snapshot FROM notebooks WHERE identity=?", (identity,)).fetchone()
             if row and (row[0] > sequence or (row[0] == sequence and row[1] not in (None, head))):
@@ -211,6 +244,7 @@ class PageStore:
                     raise ProtocolError("Page disagrees with recovery manifest.")
                 self._write_page(db, identity, page, head)
             db.execute("INSERT INTO notebooks(identity,sequence,snapshot,head,owner_id) VALUES(?,?,?,?,?) ON CONFLICT(identity) DO UPDATE SET sequence=excluded.sequence,snapshot=excluded.snapshot,head=excluded.head,owner_id=COALESCE(notebooks.owner_id,excluded.owner_id)", (identity, sequence, encoded(clean), head, owner_id))
+            db.execute("DELETE FROM reservations WHERE identity=?", (identity,))
 
     def delta(self, identity: str, sequence: int, head: str, change: dict[str, Any]) -> bool:
         digest = hashlib.sha256(encoded({"sequence": sequence, "head": head, "change": change}).encode()).hexdigest()
@@ -301,8 +335,12 @@ class PageStore:
             raise ProtocolError("Damaged server resource.")
         return row[0] if row else None
 
-    def put_asset(self, identity: str, asset_id: str, data: bytes, kind: str = "pdf") -> None:
-        """Store a content-addressed PDF or image; PDFs and images have separate budgets."""
+    def put_asset(self, identity: str, asset_id: str, data: bytes, kind: str = "pdf", owner_id: int | None = None,
+                  max_owned: int | None = None, max_owner_bytes: int | None = None) -> None:
+        """Store a content-addressed PDF or image; PDFs and images have separate budgets.
+
+        `owner_id` reserves an identity that is not published yet.
+        """
         limits = {"pdf": (MAX_NOTEBOOK_ASSETS, MAX_NOTEBOOK_ASSET_BYTES, "Notebook PDF limit reached."),
                   "image": (MAX_NOTEBOOK_IMAGES, MAX_NOTEBOOK_IMAGE_BYTES, "Notebook image limit reached.")}
         max_count, max_bytes, message = limits[kind]
@@ -316,8 +354,34 @@ class PageStore:
             count, size = db.execute("SELECT count(*),COALESCE(sum(length(data)),0) FROM assets WHERE identity=? AND kind=?", (identity, kind)).fetchone()
             if count >= max_count or size + len(data) > max_bytes:
                 raise ProtocolError(message)
+            if owner_id is not None:
+                owner = self._owner(db, identity)
+                if owner not in (None, owner_id):
+                    raise ProtocolError("Notebook belongs to another account.")
+                if max_owned is not None and owner is None and self._owned(db, owner_id, identity) >= max_owned:
+                    raise QuotaExceeded("Personal notebook quota reached.")
+                if not db.execute("SELECT 1 FROM notebooks WHERE identity=?", (identity,)).fetchone():
+                    db.execute("INSERT OR IGNORE INTO reservations VALUES(?,?,?)", (identity, owner_id, int(time.time())))
+                if max_owner_bytes is not None and self._stored_bytes(db, owner_id) + len(data) > max_owner_bytes:
+                    raise QuotaExceeded("Personal storage quota reached.")
             db.execute("INSERT INTO assets(identity,asset_id,data,kind) VALUES(?,?,?,?)", (identity, asset_id, data, kind))
 
+
+    def unpublished_uploads(self) -> list[dict[str, Any]]:
+        """Uploads without a published notebook, including unowned ones of earlier releases."""
+        with self.connect() as db:
+            rows = db.execute("SELECT a.identity,u.username,r.created,sum(length(a.data)) FROM assets a LEFT JOIN reservations r ON r.identity=a.identity "
+                              "LEFT JOIN users u ON u.id=r.owner_id WHERE a.identity NOT IN (SELECT identity FROM notebooks) GROUP BY a.identity ORDER BY r.created").fetchall()
+        return [{"identity": r[0], "owner": r[1], "created": r[2], "bytes": r[3]} for r in rows]
+
+    def remove_unpublished(self, identity: str) -> None:
+        """Delete such uploads without blocking the identity: the app uploads again when it publishes."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM notebooks WHERE identity=?", (identity,)).fetchone():
+                raise ValueError("Das Notizbuch ist veröffentlicht.")
+            for table in ("assets", "reservations"):
+                db.execute(f"DELETE FROM {table} WHERE identity=?", (identity,))
 
     def is_withdrawn(self, identity: str) -> bool:
         with self.connect() as db:
@@ -327,5 +391,5 @@ class PageStore:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR IGNORE INTO withdrawn VALUES(?)", (identity,))
-            for table in ("strokes", "pages", "commits", "assets", "pdf_pages", "notebooks"):
+            for table in ("strokes", "pages", "commits", "assets", "pdf_pages", "reservations", "notebooks"):
                 db.execute(f"DELETE FROM {table} WHERE identity=?", (identity,))

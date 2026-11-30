@@ -90,11 +90,14 @@ sudo docker compose exec backend python -m app.users key-create mustermann --lab
 ```
 
 The key is printed once; hand it over privately. Further commands: `list`,
-`keys <user>`, `key-revoke <user> <id>`, `disable`/`enable <user>`, `notebooks`
-and `transfer <notebook-id-prefix> <user>`. A notebook belongs to whoever
+`keys <user>`, `key-revoke <user> <id>`, `disable`/`enable <user>`, `notebooks`,
+`transfer <notebook-id-prefix> <user>`, `uploads` (files without a published
+notebook) and `remove-uploads <id>`. A notebook belongs to whoever
 publishes it first (existing notebooks are claimed by their next publisher);
 others cannot publish into it. Each account may own
-`LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER` notebooks (default 20).
+`LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER` notebooks (default 20) and store
+`LIVEMITSCHRIFT_MAX_BYTES_PER_USER` bytes of PDFs and images (default 1 GiB),
+counted from the first upload; administrators are exempt. `list` shows the usage.
 The database schema is upgraded in place (version 2) on first start; take a
 backup before updating.
 

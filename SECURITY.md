@@ -14,7 +14,9 @@ single authoritative writer per notebook. This is a small self-hosted service; o
 - Each notebook belongs to the account that first published it. Other accounts,
   including administrators, cannot publish into it; ownership changes only via
   `app.users transfer`. Owners may withdraw their notebooks, administrators any.
-  A per-account notebook quota applies (`LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER`).
+  Per-account quotas for notebooks and uploaded bytes apply from the first upload
+  (`LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER`, `LIVEMITSCHRIFT_MAX_BYTES_PER_USER`).
+  Cached page extracts use at most three quarters of the database limit.
 - A notebook URL grants read access to every topic/page and referenced PDF in that
   notebook. Anyone possessing the link can read and share it. There is no student
   login, expiry or per-page access restriction. Do not use this model for content

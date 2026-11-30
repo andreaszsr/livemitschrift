@@ -34,6 +34,7 @@ class Settings:
     max_database_bytes: int = 4 * 1024**3
     max_notebooks: int = 128
     max_notebooks_per_user: int = 20
+    max_bytes_per_user: int = 1024**3
 
     @classmethod
     def configured(cls) -> 'Settings':
@@ -54,7 +55,8 @@ class Settings:
                    max_http=bounded_integer('LIVEMITSCHRIFT_MAX_HTTP', 32, 4, 128),
                    max_database_bytes=bounded_integer('LIVEMITSCHRIFT_MAX_DATABASE_BYTES', 4 * 1024**3, 1_048_576, 64 * 1024**3),
                    max_notebooks=bounded_integer('LIVEMITSCHRIFT_MAX_NOTEBOOKS', 128, 1, 1000),
-                   max_notebooks_per_user=bounded_integer('LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER', 20, 1, 1000))
+                   max_notebooks_per_user=bounded_integer('LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER', 20, 1, 1000),
+                   max_bytes_per_user=bounded_integer('LIVEMITSCHRIFT_MAX_BYTES_PER_USER', 1024**3, 1_048_576, 64 * 1024**3))
 
     @property
     def allowed_hosts(self) -> set[str]:
