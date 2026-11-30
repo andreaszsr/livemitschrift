@@ -227,7 +227,10 @@ each notebook holds at most 2000 images and 500 MB of image data, and a page at
 most 50 images. Per-client queues and request rates are bounded;
 slow readers and readers over their request budget reconnect (close code 1013).
 Connections without progress for 30-60 s are aborted.
-Students behind one campus NAT share the per-IP limits; run the 50-reader test
+One client address
+(IPv4, or IPv6 /64) may hold at most `LIVEMITSCHRIFT_CLIENT_SHARE_PERCENT` (default 75)
+of the readers, WebSockets and active responses, so it cannot shut out all others;
+lower it where clients have their own addresses. Students behind one campus NAT share the per-IP limits; run the 50-reader test
 from a single public IP. The shared encoded-page cache targets
 16 MB, retaining at most one oversized page (page limit 64 MB). Limits are
 application bounds, not a guarantee against denial of service.

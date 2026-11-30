@@ -7,16 +7,19 @@ import ipaddress
 import json
 import os
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 from dotenv import dotenv_values
 from fastapi import HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from .accounts import Accounts, Publisher
-from .security import Bucket
+from .security import Bucket, client_key
 
 KEY_PATTERN = re.compile(r"^[a-f0-9]{64}$")
+# Publishing sockets that have not authenticated yet, in total and per client.
+MAX_PENDING = 32
+MAX_PENDING_PER_CLIENT = 8
 KEY_HEADER = "X-LiveMitschrift-Publisher-Key"
 
 
@@ -38,6 +41,7 @@ class PublisherAccess:
         self.accounts: Accounts | None = None
         # Failed attempts per client address: 10 at once, then one every 5 s.
         self.failures: OrderedDict[str, Bucket] = OrderedDict()
+        self.pending: Counter[str] = Counter()
 
     def bind(self, accounts: Accounts) -> None:
         self.accounts = accounts
@@ -48,7 +52,7 @@ class PublisherAccess:
         return self.digest is not None or (self.accounts is not None and self.accounts.has_active_tokens())
 
     def _failed(self, connection: Request | WebSocket) -> None:
-        peer = connection.client.host if connection.client else "unknown"
+        peer = client_key(connection.client.host if connection.client else "unknown")
         bucket = self.failures.pop(peer, None) or Bucket(0.2, 10)
         self.failures[peer] = bucket
         while len(self.failures) > 1024:
@@ -93,6 +97,21 @@ class PublisherAccess:
 
     def authorize_upload(self, request: Request) -> Publisher:
         return self.verify(request, request.headers.get(KEY_HEADER))
+
+    async def admit(self, websocket: WebSocket) -> Publisher | None:
+        """Accept and authenticate; waiting sockets must not use up the connections."""
+        client = client_key(websocket.client.host if websocket.client else "unknown")
+        if self.pending.total() >= MAX_PENDING or self.pending[client] >= MAX_PENDING_PER_CLIENT:
+            await websocket.close(code=1013)
+            return None
+        self.pending[client] += 1
+        try:
+            await websocket.accept()
+            return await self.authenticate(websocket)
+        finally:
+            self.pending[client] -= 1
+            if not self.pending[client]:
+                del self.pending[client]
 
     async def authenticate(self, websocket: WebSocket) -> Publisher | None:
         """Authenticate a tiny first frame before parsing any notebook or ink."""
