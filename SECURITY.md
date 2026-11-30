@@ -28,6 +28,9 @@ single authoritative writer per notebook. This is a small self-hosted service; o
   authentication precedes notebook content. Frame/transfer/page/PDF sizes, queues,
   connection counts, request rates and database growth are bounded. These controls
   reduce resource abuse; they do not provide DDoS protection.
+- PDF pages are extracted in short-lived child processes with memory, CPU and time
+  limits and without the server's environment. This bounds resource use of broken
+  or hostile PDFs; it is not a sandbox.
 - The container runs the backend as an unprivileged user with a read-only root,
   dropped capabilities and no host port. SQLite/PDF data lives in its volume.
   Public API schema/docs and legacy browser editing endpoints are disabled.

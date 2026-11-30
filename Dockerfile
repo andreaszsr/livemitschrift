@@ -26,9 +26,12 @@ WORKDIR /app
 COPY LICENSE LICENSE
 RUN groupadd --gid 10001 livemitschrift && useradd --uid 10001 --gid 10001 --no-create-home livemitschrift && mkdir /data && chown 10001:10001 /data
 COPY backend/requirements.lock backend/requirements.lock
+# The official image has no compiled standard library, but every PDF extraction starts
+# a new interpreter: compiling once makes that about three times faster.
 RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock \
     && python -m pip uninstall --yes pip \
-    && rm -rf /usr/local/lib/python3.14/ensurepip
+    && rm -rf /usr/local/lib/python3.14/ensurepip \
+    && python -m compileall -q /usr/local/lib/python3.14
 COPY backend/app backend/app
 COPY --from=viewer /source/frontend/dist frontend/dist
 COPY --from=viewer /source/frontend/index.html /source/frontend/notebook.html frontend/
