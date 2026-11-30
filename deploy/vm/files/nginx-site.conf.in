@@ -1,0 +1,116 @@
+# Generated from nginx-site.conf.in by "lmctl apply" - edit the template.
+map $remote_addr $lm_masked_ip {
+    ~^(?<net4>\d+\.\d+\.\d+)\.\d+$  $net4.0;
+    ~^(?<net6>[0-9a-f]+:[0-9a-f]*)  $net6::;
+    default                         -;
+}
+# Positive list: every request is classified; anything unknown is 404.
+map "$request_method $uri" $lm_class {
+    default                                                          unknown;
+    "~^(GET|HEAD) /(robots\.txt|datenschutz|health)?$"               read;
+    "~^(GET|HEAD) /notebook/[a-f0-9]{64}$"                           read;
+    "~^(GET|HEAD) /manifest/[a-f0-9]{64}\.webmanifest$"              read;
+    "~^(GET|HEAD) /(icons|build|core|pdfjs|pdf|ui)/"                 read;
+    "~^(GET|HEAD) /api/notebook/[a-f0-9]{64}/page/[A-Za-z0-9-]{1,80}/preview$" read;
+    "~^(GET|HEAD) /api/notebook/[a-f0-9]{64}/page/[A-Za-z0-9-]{1,80}/export$"  export;
+    "~^(GET|HEAD) /api/notebook/[a-f0-9]{64}/pdf/[a-f0-9]{64}/page/\d{1,4}$"   pdf-get;
+    "~^(GET|HEAD) /api/notebook/[a-f0-9]{64}/image/[a-f0-9]{64}$"    image-get;
+    "~^GET /ws/notebook/v2/view/[a-f0-9]{64}$"                       live;
+    "~^GET /ws/sync/v2/publish$"                                     publish;
+    "~^(POST|OPTIONS) /api/sync/pdf/[a-f0-9]{64}$"                   pdf-put;
+    "~^(POST|OPTIONS) /api/sync/image/[a-f0-9]{64}$"                 image-put;
+    "~^(DELETE|OPTIONS) /api/notebook/[a-f0-9]{64}$"                 withdraw;
+}
+# 1 = switched off. Written by lmctl; in maintenance everything is off.
+map $lm_class $lm_off { include /etc/livemitschrift/generated/switches.map; }
+# Upgrade only on the two WebSocket routes, never elsewhere.
+map $lm_class $lm_upgrade    { default ""; live websocket; publish websocket; }
+map $lm_class $lm_connection { default ""; live upgrade;   publish upgrade; }
+
+# No URI, referrer or header: notebook links are read capabilities.
+log_format lm '$time_iso8601 $lm_masked_ip $lm_class $request_method $status $body_bytes_sent $request_time';
+limit_conn_zone $binary_remote_addr zone=lm_ws:10m;
+limit_conn_zone $binary_remote_addr zone=lm_http:10m;
+limit_conn_status 429;
+
+upstream lm_backend { server 172.30.81.3:8000; keepalive 16; }
+
+server {                                   # wrong Host/SNI: drop
+    listen 443 ssl default_server;
+@LISTEN6_DEFAULT@
+    ssl_certificate     /etc/livemitschrift/tls/cert.pem;
+    ssl_certificate_key /etc/livemitschrift/tls/key.pem;
+    access_log off;
+    return 444;
+}
+server {
+    listen 443 ssl;
+@LISTEN6@
+    server_name @DOMAIN@;
+    ssl_certificate     /etc/livemitschrift/tls/cert.pem;
+    ssl_certificate_key /etc/livemitschrift/tls/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    access_log /var/log/nginx/livemitschrift.access.log lm;
+    error_log  /var/log/nginx/livemitschrift.error.log crit;   # lower levels would log notebook links
+
+    # Real client address only from the university proxy (last entry it appended).
+@REAL_IP@
+    real_ip_header X-Forwarded-For;
+
+    client_max_body_size 1k;
+    client_header_timeout 10s;
+    client_body_timeout 30s;
+    send_timeout 30s;
+    gzip on;
+    gzip_types text/css text/javascript application/javascript application/json application/manifest+json;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host @DOMAIN@;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    # Keep ALL proxy_set_header here: one in a location would drop the inherited rest.
+    proxy_set_header Upgrade $lm_upgrade;
+    proxy_set_header Connection $lm_connection;
+    proxy_connect_timeout 5s;
+    # Buffering frees backend slots immediately, however slowly a client reads.
+    proxy_buffering on;
+
+    error_page 502 503 504 =503 /__info;
+    location = /__info {
+        internal;
+        root /etc/livemitschrift/generated;
+        try_files /info.html =503;
+        default_type text/html;
+        add_header Cache-Control no-store always;
+        add_header Retry-After 300 always;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    # "if" + "return" only: evaluated before any proxying.
+    if ($request_uri ~ "^[^?]*(%|//|\.\.)") { return 400; }
+    # error_page re-runs this server block, so /__info must pass (it is "internal").
+    set $lm_gate "$lm_off:$lm_class:$uri";
+    if ($lm_gate ~ "^1:[^:]*:(?!/__info$)")  { return 503; }
+    if ($lm_gate ~ ":unknown:(?!/__info$)")  { return 404; }
+
+    location /api/sync/ {
+        client_max_body_size 52m;
+        proxy_request_buffering off;       # reject bad keys before storing 52 MB
+        limit_conn lm_http 8;
+        proxy_read_timeout 60s;
+        proxy_pass http://lm_backend;
+    }
+    location /ws/ {
+        limit_conn lm_ws @CONN_PER_IP@;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_pass http://lm_backend;
+    }
+    location / {
+        limit_conn lm_http 32;
+        proxy_read_timeout 30s;
+        proxy_pass http://lm_backend;
+    }
+}

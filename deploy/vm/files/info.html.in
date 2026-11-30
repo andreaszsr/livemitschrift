@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>LiveMitschrift: vorübergehend nicht verfügbar</title>
+<style>:root{color-scheme:light dark}body{font:1.05rem/1.6 system-ui,sans-serif;max-width:38rem;margin:12vh auto;padding:0 1.2rem}h1{font-size:1.5rem;line-height:1.25}dt{font-weight:600}dd{margin:0 0 .6rem}</style></head>
+<body><main><h1>LiveMitschrift ist vorübergehend nicht verfügbar</h1>
+<p>@REASON@</p>
+<dl><dt>Seit</dt><dd>@SINCE@</dd><dt>Kontakt</dt><dd>@CONTACT@</dd></dl>
+<p><strong>Lehrende:</strong> Die Mac-App funktioniert offline weiter. Mitschriften bleiben lokal gespeichert und werden nach der Wiederinbetriebnahme übertragen.</p>
+<p><strong>Studierende:</strong> Bitte die Seite später neu laden. Eigene Notizen im Browser bleiben erhalten, solange die Browserdaten nicht gelöscht werden.</p>
+</main></body></html>
