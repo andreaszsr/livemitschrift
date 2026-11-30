@@ -1,0 +1,8 @@
+# /etc/livemitschrift/lm.conf - site settings (sourced by bash, so quote values)
+DOMAIN="mitschrift.example.org"        # dedicated hostname; a sub-path is NOT supported by the app
+IMAGE="livemitschrift:0.3.0"           # locally built image (preferred) or name@sha256:digest
+PROXY_IPS="192.0.2.10"                 # addresses the university proxy connects FROM (space separated)
+ADMIN_NETS="198.51.100.0/24"           # networks allowed to reach SSH (space separated)
+CONTACT="IT-Support, support@example.org"
+CONN_PER_IP="10"                       # parallel live/publish sockets per client IP
+EOF_GUARD="1"                          # keep as last line: detects truncated files

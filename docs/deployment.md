@@ -78,6 +78,13 @@ Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.3.0` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
+### Behind an existing TLS proxy
+
+For a VM inside an organisation whose central proxy terminates TLS, use
+[deploy/vm](../deploy/vm/README.md) (Debian 13) instead of Caddy. It also contains
+`lmctl` for first response: switch off single features, show an info page, or close
+the service port.
+
 ## Lecturer accounts
 
 The key in `secrets/publisher.key` belongs to the built-in administrator account

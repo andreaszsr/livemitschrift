@@ -1,0 +1,32 @@
+[Unit]
+Description=LiveMitschrift emergency info page (replaces nginx)
+Requires=livemitschrift-firewall.service
+After=livemitschrift-firewall.service network.target
+Conflicts=nginx.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/livemitschrift/infopage.py
+LoadCredential=info.html:/etc/livemitschrift/generated/info.html
+LoadCredential=cert.pem:/etc/livemitschrift/tls/cert.pem
+LoadCredential=key.pem:/etc/livemitschrift/tls/key.pem
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+TasksMax=64
+MemoryMax=128M
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
