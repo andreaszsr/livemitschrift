@@ -142,6 +142,85 @@ def test_withdraw_and_pdf_upload_respect_ownership(tmp_path):
         assert client.delete(f'/api/notebook/{OTHER_IDENTITY}', headers=key(TEST_KEY)).status_code == 204
 
 
+def upload(client, key, secret, data, kind='pdf'):
+    return client.post(f'/api/sync/{kind}/{hashlib.sha256(data).hexdigest()}', content=data,
+                       headers={'Authorization': f'Bearer {secret}', 'X-LiveMitschrift-Publisher-Key': key})
+
+
+def test_uploads_before_publication_are_owned_and_can_be_withdrawn(tmp_path):
+    accounts, erika, other = setup_users(tmp_path)
+    key = lambda value: {'X-LiveMitschrift-Publisher-Key': value}
+    with TestClient(create_app(tmp_path)) as client:
+        assert upload(client, erika, OTHER_SECRET, b'%PDF-1').status_code == 200
+        assert upload(client, other, OTHER_SECRET, b'%PDF-2').status_code == 403
+        with publisher(client, other) as socket:
+            assert socket.receive_json() == {'type': 'authenticated'}
+            socket.send_json({'type': 'hello', 'secret': OTHER_SECRET, 'sequence': 0, 'head': HEAD, 'firstPending': None})
+            assert closed_code(socket) == 4403
+        assert {u['username']: u['bytes'] for u in accounts.users()}['mustermann'] == 6
+        assert client.delete(f'/api/notebook/{OTHER_IDENTITY}', headers=key(other)).status_code == 403
+        assert client.delete(f'/api/notebook/{OTHER_IDENTITY}', headers=key(erika)).status_code == 204
+        assert {u['username']: u['bytes'] for u in accounts.users()}['mustermann'] == 0
+        assert upload(client, erika, OTHER_SECRET, b'%PDF-1').status_code == 410
+
+
+def test_notebook_quota_counts_uploads_before_publication_once(tmp_path, monkeypatch):
+    monkeypatch.setenv('LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER', '1')
+    _, erika, _ = setup_users(tmp_path)
+    with TestClient(create_app(tmp_path)) as client:
+        assert upload(client, erika, SECRET, b'%PDF-1').status_code == 200
+        assert upload(client, erika, OTHER_SECRET, b'%PDF-1').status_code == 413
+        assert upload(client, erika, SECRET, b'%PDF-2').status_code == 200
+        with publisher(client, erika) as socket:  # publishing turns the reservation into the notebook
+            assert publish(socket)['type'] == 'ack'
+        assert upload(client, erika, SECRET, b'%PDF-3').status_code == 200
+        assert upload(client, erika, OTHER_SECRET, b'%PDF-1').status_code == 413
+        assert upload(client, TEST_KEY, OTHER_SECRET, b'%PDF-1').status_code == 200  # administrator
+    with sqlite3.connect(tmp_path / 'notebooks.sqlite3') as db:
+        assert db.execute('SELECT identity FROM reservations').fetchall() == [(OTHER_IDENTITY,)]
+
+
+def test_storage_quota_is_per_account_and_a_refused_upload_leaves_no_trace(tmp_path, monkeypatch):
+    monkeypatch.setenv('LIVEMITSCHRIFT_MAX_BYTES_PER_USER', '1048576')
+    accounts, erika, other = setup_users(tmp_path)
+    large = b'%PDF-' + b'x' * 700_000
+    with TestClient(create_app(tmp_path)) as client:
+        assert upload(client, erika, SECRET, large).status_code == 200
+        assert upload(client, erika, SECRET, large).status_code == 200  # same content, stored once
+        assert upload(client, erika, OTHER_SECRET, large + b'y').status_code == 413
+        assert accounts.store.owner(OTHER_IDENTITY) is None
+        assert upload(client, other, OTHER_SECRET, large + b'y').status_code == 200
+
+
+def test_admin_lists_and_removes_unpublished_uploads_only(tmp_path, capsys):
+    run = lambda *args: users_cli(list(args), directory=tmp_path) or capsys.readouterr().out
+    _, erika, _ = setup_users(tmp_path)
+    with TestClient(create_app(tmp_path)) as client:
+        assert upload(client, erika, OTHER_SECRET, b'%PDF-1').status_code == 200
+        with publisher(client, erika) as socket:
+            assert publish(socket)['type'] == 'ack'
+        assert upload(client, erika, SECRET, b'%PDF-1').status_code == 200
+        with sqlite3.connect(tmp_path / 'notebooks.sqlite3') as db:  # stored by an earlier release
+            db.execute("INSERT INTO assets VALUES(?,?,?,'pdf')", ('e' * 64, 'f' * 64, b'old'))
+        listed = run('uploads')
+        assert OTHER_IDENTITY in listed and 'mustermann' in listed and 'ohne Eigentümer' in listed and IDENTITY not in listed
+        run('remove-uploads', OTHER_IDENTITY)
+        run('remove-uploads', 'e' * 64)
+        assert run('uploads') == ''
+        with pytest.raises(SystemExit):
+            run('remove-uploads', IDENTITY)
+        assert upload(client, erika, OTHER_SECRET, b'%PDF-1').status_code == 200  # not blocked
+
+
+def test_page_extracts_never_use_the_last_quarter_of_the_database(tmp_path):
+    store = PageStore(tmp_path, max_bytes=4_000_000)
+    for number in range(8):
+        store.cache_pdf_page('a' * 64, 'b' * 64, number, b'x' * 600_000)
+    with store.connect() as db:
+        assert 0 < db.execute('SELECT sum(length(data)) FROM pdf_pages').fetchone()[0] <= 3_000_000
+    store.put_asset('c' * 64, hashlib.sha256(b'n' * 600_000).hexdigest(), b'n' * 600_000)  # notes still fit
+
+
 def test_failed_authentication_is_throttled_per_client(tmp_path):
     setup_users(tmp_path)
     with TestClient(create_app(tmp_path)) as client:

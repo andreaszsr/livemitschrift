@@ -62,7 +62,7 @@ def create_app(data_directory: Path | None = None, *, access: PublisherAccess | 
     landing = (FRONTEND / 'index.html').read_text()
     import_map = re.search(r'<script type="importmap">(.*?)</script>', html).group(1)
     app.add_middleware(PublicGuard, settings=config, import_map=import_map)
-    register_paged(app, store, credentials, accounts, config.max_notebooks_per_user)
+    register_paged(app, store, credentials, accounts, config.max_notebooks_per_user, config.max_bytes_per_user)
 
     @app.exception_handler(sqlite3.Error)
     async def storage_unavailable(request: Request, error: sqlite3.Error):

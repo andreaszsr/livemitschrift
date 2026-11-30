@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from .protocol import text_message, SESSION_PATTERN, MAX_PDF_BYTES, MAX_NOTEBOOK_ASSET_BYTES, MAX_IMAGE_BYTES
+from .protocol import text_message, SESSION_PATTERN, MAX_PDF_BYTES, MAX_IMAGE_BYTES
 from .budget import BudgetedResponse, ByteBudget, RecentFailures
 from .images import valid_image
 from .pdf_extract import ExtractionFailed, MAX_PAGE_BYTES as MAX_PDF_PAGE_BYTES, extract_page
@@ -199,7 +199,7 @@ class PagedRoom(NotebookRoom):
             self.broadcast({"type": "source_status", "connected": False})
 
 
-def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, accounts: Accounts, max_owned: int = 20) -> None:
+def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, accounts: Accounts, max_owned: int = 20, max_owner_bytes: int = 1024**3) -> None:
     rooms: dict[str, PagedRoom] = {}
     frames = PageFrames()
     # Large PDFs are parsed in memory; two extractions bound peak memory.
@@ -320,15 +320,19 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
             raise HTTPException(400, f"{label} identity mismatch.")
         return identity, bytes(data)
 
+    async def store_asset(identity: str, asset_id: str, data: bytes, kind: str, publisher: Publisher) -> None:
+        limits = (None, None) if publisher.admin else (max_owned, max_owner_bytes)
+        try:
+            await durable_io(store.put_asset, identity, asset_id, data, kind, publisher.user_id, *limits)
+        except ProtocolError as error:
+            raise HTTPException(413, str(error)) from error
+
     @app.post("/api/sync/pdf/{asset_id}")
     async def upload(asset_id: str, request: Request) -> dict[str, str]:
         identity, data = await receive_asset(asset_id, request, MAX_PDF_BYTES, "PDF")
         if not data.startswith(b"%PDF-"):
             raise HTTPException(400, "PDF identity mismatch.")
-        try:
-            await durable_io(store.put_asset, identity, asset_id, data)
-        except ProtocolError as error:
-            raise HTTPException(413, str(error)) from error
+        await store_asset(identity, asset_id, data, "pdf", request.state.publisher)
         return {"sessionId": identity}
 
     @app.post("/api/sync/image/{asset_id}")
@@ -336,10 +340,7 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
         identity, data = await receive_asset(asset_id, request, MAX_IMAGE_BYTES, "Image")
         if valid_image(data) is None:
             raise HTTPException(400, "Expected a PNG or JPEG image of at most 4096 pixels per side.")
-        try:
-            await durable_io(store.put_asset, identity, asset_id, data, "image")
-        except ProtocolError as error:
-            raise HTTPException(413, str(error)) from error
+        await store_asset(identity, asset_id, data, "image", request.state.publisher)
         return {"sessionId": identity}
 
     @app.delete("/api/notebook/{identity}")
@@ -349,9 +350,11 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
         # Owners withdraw their own notebooks; administrators may withdraw any identity.
         publisher: Publisher = request.state.publisher
         if not publisher.admin:
-            if await asyncio.to_thread(store.status, identity) is None:
+            owner = await asyncio.to_thread(store.owner, identity)
+            # Uploads without a published notebook belong to their uploader as well.
+            if owner is None and await asyncio.to_thread(store.status, identity) is None:
                 raise HTTPException(404, "Unknown notebook.")
-            if await asyncio.to_thread(store.owner, identity) not in (None, publisher.user_id):
+            if owner not in (None, publisher.user_id):
                 raise HTTPException(403, "Notebook belongs to another account.")
         room = rooms.get(identity)
         lock = room.lock if room else asyncio.Lock()
@@ -610,10 +613,7 @@ def register_paged(app: FastAPI, store: PageStore, access: PublisherAccess, acco
         if data is None:
             raise HTTPException(404, "PDF resource unavailable.")
         result = extract_page(data, number)
-        with store.connect() as db:
-            size = db.execute("SELECT COALESCE(sum(length(data)),0) FROM pdf_pages WHERE identity=?", (identity,)).fetchone()[0]
-            if size + len(result) <= MAX_NOTEBOOK_ASSET_BYTES:
-                db.execute("INSERT OR IGNORE INTO pdf_pages VALUES(?,?,?,?)", (identity, asset_id, number, result))
+        store.cache_pdf_page(identity, asset_id, number, result)
         return result
 
     @app.get("/api/notebook/{identity}/page/{page_id}/export")

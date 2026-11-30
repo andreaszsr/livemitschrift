@@ -20,6 +20,12 @@ export function accessError(code: number): string | null {
     return null;
 }
 
+/** Message for an upload the server refuses permanently. */
+export function uploadError(status: number, label: string): string {
+    if (status===413) return `${label} zu groß, oder Ihr Speicherplatz auf dem Server ist erschöpft. Bitte ein altes Notizbuch vom Server entfernen oder den Administrator fragen.`;
+    return `${label}-Übertragung abgelehnt (${status}); bitte Zugangsschlüssel und ${label} prüfen.`;
+}
+
 /** Read identity of a notebook on the server: SHA-256 of its private publishing secret. */
 export async function notebookIdentity(secret: string): Promise<string> {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));

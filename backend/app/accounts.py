@@ -116,8 +116,9 @@ class Accounts:
         with self.store.connect() as db:
             rows = db.execute("SELECT u.username,u.display_name,u.role,u.disabled,"
                               "(SELECT count(*) FROM tokens t WHERE t.user_id=u.id AND t.revoked=0),"
-                              "(SELECT count(*) FROM notebooks n WHERE n.owner_id=u.id) FROM users u ORDER BY u.username").fetchall()
-        return [{"username": r[0], "name": r[1], "role": r[2], "disabled": bool(r[3]), "keys": r[4], "notebooks": r[5]} for r in rows]
+                              "(SELECT count(*) FROM notebooks n WHERE n.owner_id=u.id),u.id FROM users u ORDER BY u.username").fetchall()
+        return [{"username": r[0], "name": r[1], "role": r[2], "disabled": bool(r[3]), "keys": r[4], "notebooks": r[5],
+                 "bytes": self.store.stored_bytes(r[6])} for r in rows]
 
     def tokens(self, name: str) -> list[dict]:
         user = self.user_id(name)
