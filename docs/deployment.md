@@ -233,7 +233,10 @@ Connections without progress for 30-60 s are aborted.
 One client address
 (IPv4, or IPv6 /64) may hold at most `LIVEMITSCHRIFT_CLIENT_SHARE_PERCENT` (default 75)
 of the readers, WebSockets and active responses, so it cannot shut out all others;
-lower it where clients have their own addresses. Students behind one campus NAT share the per-IP limits; run the 50-reader test
+lower it where clients have their own addresses. Students behind one campus NAT share the per-IP limits,
+so `deploy/compose.yaml` raises the readers to 200 and the WebSockets to 240
+(`MAX_READERS`, `MAX_CONNECTIONS` in `.env`): one address may then hold 150 readers,
+measured locally at about 80 MB backend memory. Run the 50-reader test
 from a single public IP. The shared encoded-page cache targets
 16 MB, retaining at most one oversized page (page limit 64 MB). Limits are
 application bounds, not a guarantee against denial of service.
