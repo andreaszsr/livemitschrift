@@ -56,7 +56,7 @@ or browse on their own, and they need no account or app.
   the lecturer: readers and PDF exports never show it. A default per notebook
   (asked when creating one), changeable per topic and per page.
 - **Lecture navigation.** ←/→ and Page Up/Down change pages, so presenter remotes
-  and tablet ExpressKeys work. "Fit whole slide" zoom fits a slide to the screen.
+  and tablet ExpressKeys work. "Ganze Seite" zoom fits the slide and all annotations to the screen.
 - **Writing bar.** The bar can be configured, floating or docked. A floating bar
   turns vertical at the left or right window edge.
 - **Organizing.** Notebooks and topics can be renamed and deleted, also by
@@ -166,7 +166,9 @@ Plain HTTP is accepted only on loopback. Remote servers require HTTPS.
   reopens where you left off; notebooks and topics continue on the page viewed
   last.
 - **Lecture tools.** The panel button opens zoom, sharing, QR
-  code and export.
+  code and export. The zoom menu offers the whole page (slide, ink, images and
+  text boxes), the window width, steps and the zoom lock; shortcuts: ⌘9 whole
+  page, ⌘0 window width, ⌘+/⌘− steps.
 - **Settings.** "Einstellungen …" holds backups, notebook management, colors and
   widths, the toolbar layout and a pen test.
 - **Help.** Hover over any control for a short explanation.

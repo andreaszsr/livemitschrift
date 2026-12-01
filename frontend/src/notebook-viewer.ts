@@ -1,8 +1,8 @@
-import { validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer, notebookPages, notebookPdfPlacement, PAGE_SIZE, ViewportInkRenderer } from '@livemitschrift/core';
+import { validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer, notebookPages, pageContentHeight, PAGE_SIZE, ViewportInkRenderer } from '@livemitschrift/core';
 import type { Notebook, NotebookEvent, NotebookSnapshot, NotePage, Topic, ViewPosition } from '@livemitschrift/core';
 import type { ExportNotes } from '@livemitschrift/pdf/export';
 import { NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { addZoomLockAction, button, escapeHtml, icon, ImageLayer, TextLayer, Toolbar, ViewportZoom, zoomControls } from '@livemitschrift/ui';
+import { button, escapeHtml, icon, ImageLayer, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
 import { PagedConnection } from './paged-connection.js';
 import type { ViewerState } from './viewer-state.js';
 import { followScrollTop } from './follow-position.js';
@@ -36,7 +36,7 @@ const privacyUrl = (() => { const value = document.querySelector<HTMLMetaElement
 const sourceUrl = (() => { const value = document.querySelector<HTMLMetaElement>('meta[name=livemitschrift-source]')?.content ?? '';
     try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; } })();
 const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
-const toolbar = new Toolbar(element('toolbar'), [...(fullscreenAvailable ? ['fullscreen'] : []), 'note', 'notes', 'export', 'zoom', 'zoom-lock', 'placement'], false, () => { persist(); update(); });
+const toolbar = new Toolbar(element('toolbar'), [...(fullscreenAvailable ? ['fullscreen'] : []), 'note', 'notes', 'export', 'zoom', 'placement'], false, () => { persist(); update(); });
 let exportController: AbortController | null = null, exportUrl: string | null = null;
 // Export is offered on existing layouts too, preserving the user's action order.
 if (saved.exportActionAdded !== true && saved.toolbar && typeof saved.toolbar === 'object') {
@@ -87,15 +87,15 @@ const pdf = new NotebookPdfRenderer(element<HTMLCanvasElement>('pdf-background')
 const laser = new LaserPointer(paper, pageSize);
 const zoom = new ViewportZoom(paper, viewport, pageSize, {
     enabled: () => current !== null,
-    slideHeight: () => current?.background ? notebookPdfPlacement(current.background).height : null,
+    contentHeight: () => current ? pageContentHeight(current) : null,
     beforeChange: () => {ignoreScrollUntil = Date.now() + 150;},
     gesture: pauseFollow,
     changed: () => {if (follow) followPosition(); renderer.redraw(); update(); persist();},
 });
-// Phones start once with the whole slide visible; later zoom choices are kept.
+// Phones start once with the whole page visible; later zoom choices are kept.
 const phone = matchMedia('(pointer: coarse) and (max-width: 950px)').matches;
 zoom.configure(phone && saved.phoneZoomDefault !== true ? {value: 'page', locked: false} : saved.zoom);
-toolbar.configure(addZoomLockAction(saved.toolbar, saved.zoom));
+toolbar.configure(saved.toolbar);
 function persist(): void { try {
     localStorage.setItem(storageKey, JSON.stringify({ toolbar: toolbar.preferences, exportActionAdded: true, fullscreenActionAdded: true, notesActionsAdded: true, notesHintShown, phoneZoomDefault: true, follow, pageId: current?.id ?? saved.pageId, positions, zoom: zoom.preferences }));
 }
@@ -192,8 +192,7 @@ function update(): void {
         {id: 'note', label: notesLayer.placing ? 'Notiz setzen beenden' : 'Notiz setzen', description: notesLayer.placing ? 'Notizmodus beenden, ohne eine Notiz zu setzen.' : 'Danach auf die Seite tippen, um dort eine eigene Notiz zu setzen. Sie bleibt nur in diesem Browser.', icon: 'note', pressed: notesLayer.placing, disabled: !current, run: () => notesLayer.setPlacing(!notesLayer.placing)},
         {id: 'notes', label: `Meine Notizen (${notes.all.length})`, description: 'Alle eigenen Notizen ansehen, sichern oder aus einer Datei laden.', icon: 'notes', disabled: !notebook, run: notesDialog},
         {id: 'export', label: 'Aktuelles Thema als PDF exportieren', description: 'Alle Seiten dieses Themas mit PDF-Hintergründen und gespeicherter Handschrift als PDF herunterladen.', icon: 'download', disabled: !topic || exportController !== null, run: () => {void exportPdf();}},
-        {id: 'zoom', label: `Zoom und Ansicht · ${zoom.label}`, description: 'Eigene Vergrößerung und Zoom-Sperre einstellen. Der Zoom der Lehrperson wird nicht übernommen.', icon: 'zoom', run: zoomOptions},
-        {id: 'zoom-lock', label: zoom.locked ? 'Zoom entsperren' : 'Zoom fixieren', description: zoom.locked ? 'Änderungen deiner Vergrößerung wieder erlauben.' : 'Deine Vergrößerung sperren, damit Zwei-Finger-Gesten sie nicht ändern.', icon: zoom.locked ? 'lock' : 'unlock', run: () => zoom.setLocked(!zoom.locked), pressed: zoom.locked},
+        {id: 'zoom', label: `Zoom: ${zoom.modeLabel}${zoom.locked ? ' (fixiert)' : ''}`, description: 'Ganze Seite, Fensterbreite, Stufen und Zoom fixieren. Der Zoom der Lehrperson wird nicht übernommen.', icon: zoom.locked ? 'lock' : 'zoom', run: zoomMenu},
         ...(privacyUrl ? [{id: 'privacy', label: 'Datenschutz', description: 'Datenschutzhinweise zu dieser Liveansicht in einem neuen Tab öffnen.', icon: 'info', run: () => { window.open(privacyUrl, '_blank', 'noopener,noreferrer'); }}] : []),
         ...(sourceUrl ? [{id: 'source', label: 'Quellcode', description: 'Den Quellcode dieser Liveansicht (AGPL-3.0) in einem neuen Tab öffnen.', icon: 'link', run: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); }}] : []),
         {id: 'placement', label: toolbar.preferences.floating ? 'Leiste oben andocken' : 'Leiste frei platzieren', description: toolbar.preferences.floating ? 'Navigation fest am oberen Fensterrand andocken.' : 'Navigation lösen und am Griff frei platzieren.', icon: toolbar.preferences.floating ? 'pin' : 'move', run: () => toolbar.toggleDock()},
@@ -377,8 +376,10 @@ function notesDialog(): void {
     view.append(intro, list, actions);
     view.showModal();
 }
-function zoomOptions(): void {
-    const view = dialog('Ansicht'); view.append(zoomControls(zoom)); view.showModal();
+function zoomMenu(): void {
+    // In the bar, or behind "…" when the action sits in the overflow menu.
+    const anchor = [...document.querySelectorAll<HTMLElement>('#toolbar [data-action=zoom], #toolbar .toolbar-more')].find(node => node.offsetParent !== null) ?? element('toolbar');
+    openZoomMenu(zoom, anchor);
 }
 function pagePicker(pages: NotePage[], index: number): void {
     const view = dialog('Seiten'), label = document.createElement('label');
