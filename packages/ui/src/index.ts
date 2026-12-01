@@ -93,6 +93,8 @@ export class Toolbar {
     private overflow: string[] = [];
     private floatingTopInset = 0;
     private displayedY = 0;
+    private displayedX = 0;
+    private floatingLeftInset = 0;
     private menu: HTMLDivElement;
     private customize: HTMLDialogElement;
     private drag: {
@@ -123,6 +125,8 @@ export class Toolbar {
     update(core: HTMLElement[], actions: ToolbarAction[]): void { this.core = core; this.actions = actions; this.render(); }
     /** Avoid an open top panel without overwriting the user's floating position. */
     setFloatingTopInset(height: number): void { this.floatingTopInset = Math.max(0, height); this.position(); }
+    /** Like the top inset, for a panel on the left (the drawer); the saved position is kept. */
+    setFloatingLeftInset(width: number): void { this.floatingLeftInset = Math.max(0, width); this.position(); }
     toggleDock(): void { this.preferences.floating = !this.preferences.floating; this.preferences.x = 0; this.preferences.y = 0; this.render(); this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] }); }
     private action(id: string, labelled = false): HTMLButtonElement | null {
         const action = this.actions.find(action => action.id === id);
@@ -160,7 +164,7 @@ export class Toolbar {
             grip.className = 'toolbar-grip';
             this.host.append(grip);
             grip.addEventListener('pointerdown', event => { if (event.button !== 0)
-                return; event.preventDefault(); grip.setPointerCapture(event.pointerId); this.drag = { x: event.clientX, y: event.clientY, startX: this.preferences.x, startY: this.displayedY }; });
+                return; event.preventDefault(); grip.setPointerCapture(event.pointerId); this.drag = { x: event.clientX, y: event.clientY, startX: this.displayedX, startY: this.displayedY }; });
             grip.addEventListener('pointermove', event => { if (!this.drag)
                 return; this.preferences.x = this.drag.startX + event.clientX - this.drag.x; this.preferences.y = this.drag.startY + event.clientY - this.drag.y; this.orient(event); this.position(); });
             const end = () => { if (this.drag) {
@@ -176,7 +180,7 @@ export class Toolbar {
                 this.preferences.y = 0;
             }
             else {
-                this.preferences.x += event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0;
+                this.preferences.x = this.displayedX + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0);
                 this.preferences.y = this.displayedY + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0);
             } this.position(); this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] }); });
         }
@@ -221,8 +225,9 @@ export class Toolbar {
         // Only a horizontal bar must make room below the top panel; a vertical one sits beside it.
         const inset = this.preferences.floating && this.preferences.vertical ? 0 : this.floatingTopInset;
         this.displayedY = Math.min(Math.max(0, window.innerHeight - this.host.offsetHeight - 20), Math.max(this.preferences.y, inset));
-        this.host.style.transform = `translate(${this.preferences.x}px,${this.displayedY}px)`;
-        this.host.dataset.edge = this.preferences.x + this.host.offsetWidth / 2 < window.innerWidth / 2 ? 'left' : 'right';
+        this.displayedX = Math.min(Math.max(0, window.innerWidth - this.host.offsetWidth - 20), Math.max(this.preferences.x, this.floatingLeftInset));
+        this.host.style.transform = `translate(${this.displayedX}px,${this.displayedY}px)`;
+        this.host.dataset.edge = this.displayedX + this.host.offsetWidth / 2 < window.innerWidth / 2 ? 'left' : 'right';
     }
     /** CSS may turn the bar into a vertical rail (landscape phones); overflow then runs along the height. */
     private get vertical(): boolean { return getComputedStyle(this.host).flexDirection === 'column'; }

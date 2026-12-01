@@ -157,14 +157,16 @@ Plain HTTP is accepted only on loopback. Remote servers require HTTPS.
 ## Using it
 
 - **Writing.** The writing bar has page navigation, undo/redo, pen, eraser,
-  highlighter, lasso, laser pointer, grid, text, shapes, snapping and your color
+  highlighter, lasso, laser pointer, grid, text, image insertion, shapes, snapping and your color
   and width favorites.
   Keyboard shortcuts: P pen, E eraser, H highlighter, S lasso, T text, L laser,
   F fullscreen.
-- **Notebooks.** The drawer button opens notebooks and topics. The app reopens
-  where you left off; notebooks and topics continue on the page viewed last.
-- **Lecture tools.** The panel button opens PDF import, image insertion, new
-  topic, zoom, sharing, QR code and export.
+- **Notebooks.** The drawer button opens notebooks and topics. New topics
+  (blank or from a PDF) are created at the bottom of the drawer. The app
+  reopens where you left off; notebooks and topics continue on the page viewed
+  last.
+- **Lecture tools.** The panel button opens zoom, sharing, QR
+  code and export.
 - **Settings.** "Einstellungen …" holds backups, notebook management, colors and
   widths, the toolbar layout and a pen test.
 - **Help.** Hover over any control for a short explanation.
