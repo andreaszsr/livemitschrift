@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS viewer
+FROM node:24-trixie-slim AS viewer
 WORKDIR /source
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/package.json
@@ -13,7 +13,7 @@ COPY frontend frontend
 COPY scripts/copy_pdf_assets.mjs scripts/copy_pdf_assets.mjs
 RUN npm run build --workspace livemitschrift-frontend
 
-FROM python:3.14-slim-bookworm AS runtime
+FROM python:3.14-slim-trixie AS runtime
 # Debian security fixes often land before the official image is rebuilt.
 RUN apt-get update \
     && apt-get upgrade --yes --no-install-recommends \
