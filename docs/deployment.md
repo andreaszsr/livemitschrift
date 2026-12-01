@@ -24,7 +24,7 @@ to overwrite existing deployment files or a publisher key. Edit `.env`:
 ```dotenv
 DOMAIN=notes.example.org
 ACME_EMAIL=operator@example.org
-LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.3.1
+LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.4.0
 ```
 
 Use the actual published version or its immutable `@sha256:...` digest, or a
@@ -71,10 +71,10 @@ On the server (or any machine with the same CPU architecture), from a checkout o
 the release you want to run:
 
 ```sh
-docker build -t livemitschrift:0.3.1 .
+docker build -t livemitschrift:0.4.0 .
 ```
 
-Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.3.1` in `.env` and skip
+Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.4.0` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
@@ -209,6 +209,15 @@ backup taken before the update.
 
 Release 0.3.1 moves the image to Debian 13 and changes no data or protocol, so
 the desktop app 0.3.0 keeps working and a rollback to 0.3.0 needs no restore.
+
+Release 0.4 bounds what one client, document or account can use. Copy the new
+`deploy/compose.yaml` from the release tag as well: it raises the readers to 200
+and the WebSockets to 240. The database gains one additive table
+(`reservations`), so 0.3 servers still open it and a rollback needs no restore.
+Uploads now count towards a storage quota of 1 GiB per lecturer
+(`LIVEMITSCHRIFT_MAX_BYTES_PER_USER`, administrators exempt); `python -m
+app.users list` shows each account's usage. The protocol is unchanged: desktop
+apps 0.3 keep working, and the 0.4 app names the quota when an upload is refused.
 
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
