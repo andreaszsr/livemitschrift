@@ -140,9 +140,9 @@ function pauseFollow(): void { if (!follow)
     return; follow = false; update(); persist(); }
 function choosePage(page: NotePage): void { pauseFollow(); display(page); persist(); element('drawer').hidden = true; }
 /** Short visible badge text; the longer label explains the state on hover and to screen readers. */
-const badges: Record<ViewerState, string> = { connecting: 'Verbinde …', live: 'Live', waiting: 'Dozent offline', disconnected: 'Keine Verbindung', error: 'Nicht verfügbar' };
+const badges: Record<ViewerState, string> = { connecting: 'Verbinde …', live: 'Live', waiting: 'Pausiert', disconnected: 'Keine Verbindung', error: 'Nicht verfügbar' };
 function update(): void {
-    const labels = { connecting: 'Verbinde …', live: 'Live verbunden: neue Notizen erscheinen sofort.', waiting: 'Verbunden, aber die Dozenten-App überträgt gerade nicht. Gespeicherte Notizen bleiben lesbar.', disconnected: 'Keine Verbindung zum Server. Es wird automatisch neu verbunden.', error: 'Liveansicht nicht verfügbar. Bitte den Link prüfen und die Seite neu laden.' };
+    const labels = { connecting: 'Verbinde …', live: 'Live verbunden: neue Notizen erscheinen sofort.', waiting: 'Verbunden, aber die Lehrperson überträgt gerade nicht. Gespeicherte Notizen bleiben lesbar.', disconnected: 'Keine Verbindung zum Server. Es wird automatisch neu verbunden.', error: 'Liveansicht nicht verfügbar. Bitte den Link prüfen und die Seite neu laden.' };
     element('connection').textContent = labels[state];
     element('connection').dataset.state = state;
     element('follow-return').hidden = follow;
@@ -172,13 +172,13 @@ function update(): void {
     const next = button('Nächste Seite', 'right', () => choosePage(pages[index + 1]!));
     next.disabled = index < 0 || index >= pages.length - 1;
     pager.append(previous, count, next);
-    const followButton = button(follow ? 'Follow aktiv: Seite und Scrollposition' : 'Follow einschalten', 'follow', () => { follow = !follow; if (follow)
+    const followButton = button(follow ? 'Live folgen aktiv: Seite und Scrollposition' : 'Live folgen einschalten', 'follow', () => { follow = !follow; if (follow)
         followPosition(); update(); persist(); });
     followButton.setAttribute('aria-pressed', String(follow));
-    followButton.title = follow ? 'Follow ausschalten, um selbstständig zu blättern und zu scrollen.' : 'Zur aktuellen Seite und Scrollposition des Dozenten wechseln und ihnen weiter folgen.';
+    followButton.title = follow ? 'Live folgen ausschalten, um selbst zu blättern und zu scrollen.' : 'Zur aktuellen Seite und Scrollposition der Lehrperson wechseln und ihr weiter folgen.';
     const followLabel = document.createElement('span');
     followLabel.className = 'button-label';
-    followLabel.textContent = 'Follow';
+    followLabel.textContent = 'Live folgen';
     followButton.append(followLabel);
     const indicator = document.createElement('span');
     indicator.className = 'connection-badge';
@@ -192,7 +192,7 @@ function update(): void {
         {id: 'note', label: notesLayer.placing ? 'Notiz setzen beenden' : 'Notiz setzen', description: notesLayer.placing ? 'Notizmodus beenden, ohne eine Notiz zu setzen.' : 'Danach auf die Seite tippen, um dort eine eigene Notiz zu setzen. Sie bleibt nur in diesem Browser.', icon: 'note', pressed: notesLayer.placing, disabled: !current, run: () => notesLayer.setPlacing(!notesLayer.placing)},
         {id: 'notes', label: `Meine Notizen (${notes.all.length})`, description: 'Alle eigenen Notizen ansehen, sichern oder aus einer Datei laden.', icon: 'notes', disabled: !notebook, run: notesDialog},
         {id: 'export', label: 'Aktuelles Thema als PDF exportieren', description: 'Alle Seiten dieses Themas mit PDF-Hintergründen und gespeicherter Handschrift als PDF herunterladen.', icon: 'download', disabled: !topic || exportController !== null, run: () => {void exportPdf();}},
-        {id: 'zoom', label: `Zoom und Ansicht · ${zoom.label}`, description: 'Eigene Vergrößerung und Zoom-Sperre einstellen. Der Zoom des Dozenten wird nicht übernommen.', icon: 'zoom', run: zoomOptions},
+        {id: 'zoom', label: `Zoom und Ansicht · ${zoom.label}`, description: 'Eigene Vergrößerung und Zoom-Sperre einstellen. Der Zoom der Lehrperson wird nicht übernommen.', icon: 'zoom', run: zoomOptions},
         {id: 'zoom-lock', label: zoom.locked ? 'Zoom entsperren' : 'Zoom fixieren', description: zoom.locked ? 'Änderungen deiner Vergrößerung wieder erlauben.' : 'Deine Vergrößerung sperren, damit Zwei-Finger-Gesten sie nicht ändern.', icon: zoom.locked ? 'lock' : 'unlock', run: () => zoom.setLocked(!zoom.locked), pressed: zoom.locked},
         ...(privacyUrl ? [{id: 'privacy', label: 'Datenschutz', description: 'Datenschutzhinweise zu dieser Liveansicht in einem neuen Tab öffnen.', icon: 'info', run: () => { window.open(privacyUrl, '_blank', 'noopener,noreferrer'); }}] : []),
         ...(sourceUrl ? [{id: 'source', label: 'Quellcode', description: 'Den Quellcode dieser Liveansicht (AGPL-3.0) in einem neuen Tab öffnen.', icon: 'link', run: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); }}] : []),
@@ -212,7 +212,7 @@ function drawer(): void {
         const node = document.createElement('button');
         node.type = 'button';
         node.className = 'topic-button';
-        node.title = `Thema „${topic.title}“ öffnen: ${topic.pages.length} Seiten. Eigene Navigation pausiert Follow.`;
+        node.title = `Thema „${topic.title}“ öffnen: ${topic.pages.length} Seiten. Eigene Navigation pausiert „Live folgen“.`;
         node.innerHTML = icon(topic.pages.some(page => page.background) ? 'pdf' : 'blank') + `<span>${escapeHtml(topic.title)}</span><small>${topic.pages.length}</small>`;
         if (topic.pages.some(page => page.id === current?.id))
             node.setAttribute('aria-current', 'page');
@@ -321,7 +321,7 @@ function notesDialog(): void {
         const caption = document.createElement('small'), body = document.createElement('span');
         caption.textContent = label; body.textContent = [...note.text].slice(0, 140).join('');
         node.append(caption, body);
-        if (open && node instanceof HTMLButtonElement) { node.type = 'button'; node.title = `${label} öffnen. Eigene Navigation pausiert Follow.`; node.addEventListener('click', open); }
+        if (open && node instanceof HTMLButtonElement) { node.type = 'button'; node.title = `${label} öffnen. Eigene Navigation pausiert „Live folgen“.`; node.addEventListener('click', open); }
         row.append(node, deleteButton(note, row));
         return row;
     };
@@ -388,7 +388,7 @@ function pagePicker(pages: NotePage[], index: number): void {
     jump.min = '1';
     jump.max = String(pages.length);
     jump.value = String(index + 1);
-    jump.title = 'Seitennummer eingeben und mit Enter öffnen. Eigene Navigation pausiert Follow.';
+    jump.title = 'Seitennummer eingeben und mit Enter öffnen. Eigene Navigation pausiert „Live folgen“.';
     label.append(jump);
     view.append(label);
     jump.addEventListener('keydown', event => { if (event.key === 'Enter') {
@@ -419,7 +419,7 @@ function pagePicker(pages: NotePage[], index: number): void {
         if (i === index)
             node.setAttribute('aria-current', 'page');
         node.setAttribute('aria-label', `Seite ${i + 1}`);
-        node.title = `Seite ${i + 1} öffnen. Eigene Navigation pausiert Follow.`;
+        node.title = `Seite ${i + 1} öffnen. Eigene Navigation pausiert „Live folgen“.`;
         const preview = document.createElement('canvas');
         previews.add(preview, page);
         node.append(preview, document.createTextNode(String(i + 1)));
@@ -521,7 +521,7 @@ viewport.addEventListener('touchend', event => {
     if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) / 2) turnPage(dx < 0 ? 1 : -1);
 }, {passive: true});
 document.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || (event.target as Element).closest('input,select,textarea,dialog')) return;
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || (event.target instanceof Element && event.target.closest('input,select,textarea,dialog'))) return;
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); turnPage(event.key === 'ArrowRight' ? 1 : -1); }
 });
 document.addEventListener('fullscreenchange', () => { update(); sizePaper(); });
@@ -538,8 +538,13 @@ new ResizeObserver(() => { sizePaper(); if (follow)
 window.addEventListener('pagehide', () => { exportController?.abort(); if (exportUrl) URL.revokeObjectURL(exportUrl); persist(); connection.stop(); });
 window.addEventListener('pageshow', event => { if (event.persisted)
     connection.start(); });
-window.addEventListener('error', event => notice(event.message));
-window.addEventListener('unhandledrejection', event => notice(String(event.reason)));
+// Unexpected errors: a short message for students, details in the console.
+function unexpected(detail: unknown): void {
+    console.error(detail);
+    notice('Etwas ist schiefgelaufen. Bitte die Seite neu laden.');
+}
+window.addEventListener('error', event => unexpected(event.error ?? event.message));
+window.addEventListener('unhandledrejection', event => unexpected(event.reason));
 sizePaper();
 update();
 connection.start();

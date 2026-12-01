@@ -29,7 +29,7 @@ veröffentlichen und diese als `PRIVACY_URL` in der Server-`.env` eintragen.
   protokolliert.
 - Es werden keine Cookies, kein Tracking und keine Inhalte von Drittanbietern
   verwendet.
-- Ansichtseinstellungen (Zoom, Follow, Leseposition) speichert nur Ihr Browser
+- Ansichtseinstellungen (Zoom, „Live folgen“, Leseposition) speichert nur Ihr Browser
   lokal; sie werden nicht übertragen.
 - Eigene Notizen in der Liveansicht speichert ebenfalls nur Ihr Browser lokal.
   Sie werden nicht an den Server übertragen; der Betreiber kann sie nicht

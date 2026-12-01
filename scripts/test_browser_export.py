@@ -45,6 +45,43 @@ def student_notes(browser, base, identity):
     assert sent and not any('Privatnotiz-7f3a' in item for item in sent), 'A note left the browser.'
 
 
+def link_click(browser):
+    """A real mouse click and a real tap on a text box link reach the link (not element.click())."""
+    browser.evaluate("(() => {window.__links=[];window.__linkProbe=e=>{const a=e.target.closest?.('a');"
+                     "window.__links.push(a?a.href:String(e.target.className));e.preventDefault();};document.addEventListener('click',window.__linkProbe,true);"
+                     "document.querySelector('.text-layer .text-box a').scrollIntoView({block:'center'});return true;})()")
+    time.sleep(.3)
+    x, y = browser.evaluate("(() => {const r=document.querySelector('.text-layer .text-box a').getClientRects()[0];return [r.left+r.width/2,r.top+r.height/2];})()")
+    for kind in ('mousePressed', 'mouseReleased'):
+        browser.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+    browser.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]})
+    browser.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+    browser.wait("window.__links.length>=2")
+    links = browser.evaluate("document.removeEventListener('click',window.__linkProbe,true),window.__links")
+    assert links[:2] == ['https://example.org/material'] * 2, links
+
+
+def live_edits_keep_links(browser, base):
+    """Live commits re-render the reader; unchanged text boxes and note markers must stay attached,
+    otherwise a click or tap that spans a commit is lost (issue #57)."""
+    browser.evaluate("(() => {window.__detached=0;window.__link=document.querySelector('.text-layer .text-box a');"
+                     "new MutationObserver(r=>window.__detached+=r.reduce((n,m)=>n+m.removedNodes.length,0)).observe(document.querySelector('.text-layer'),{childList:true});return true;})()")
+    with connect(base.replace('http', 'ws')+'/ws/sync/v2/publish', proxy=None) as writer:
+        writer.send(json.dumps({'type': 'authenticate', 'key': KEY})); assert json.loads(writer.recv())['type']=='authenticated'
+        writer.send(json.dumps({'type': 'hello', 'secret': SECRET, 'sequence': 0, 'head': HEAD, 'firstPending': None}))
+        assert not json.loads(writer.recv())['recover']
+        browser.wait("document.getElementById('connection').dataset.state==='live'")
+        for sequence in range(1, 6):
+            points = [{'x': 600.0+i*5, 'y': 300.0+sequence*10, 'pressure': .5} for i in range(10)]
+            stroke = {'id': f'live-{sequence}', 'order': 2+sequence, 'color': '#243147', 'width': 3.5, 'complete': True, 'points': points}
+            writer.send(json.dumps({'type': 'commit', 'sequence': sequence, 'head': hashlib.sha256(f'live-{sequence}'.encode()).hexdigest(),
+                                    'change': {'type': 'edit', 'edit': {'id': f'live-edit-{sequence}', 'pageId': 'page-0', 'height': 6400, 'remove': [], 'insert': [stroke]}}}))
+            assert json.loads(writer.recv(timeout=10))['type']=='ack'
+        browser.wait("document.getElementById('stroke-count').textContent.startsWith('6')")
+    assert browser.evaluate("window.__detached===0&&window.__link.isConnected&&window.__link===document.querySelector('.text-layer .text-box a')"), 'Live edits re-attached the text layer.'
+    browser.wait("document.getElementById('connection').dataset.state==='waiting'")
+
+
 class Browser:
     def __init__(self, wire):
         self.wire, self.sequence, self.session, self.events = wire, 0, None, []
@@ -169,6 +206,8 @@ def main():
                     browser.wait("document.fonts.check('20px \"LiveMitschrift Sans\"')&&!!document.querySelector('.text-layer .text-box a[href=\"https://example.org/material\"]')")
                     widths = browser.evaluate("import('@livemitschrift/core').then(core => {const box=document.querySelector('.text-layer .text-box'),scale=box.getBoundingClientRect().width/420;return [...box.querySelectorAll('.text-line')].map(line => {const range=document.createRange();range.selectNodeContents(line);return [line.textContent, range.getBoundingClientRect().width/scale, core.measureText(line.textContent,false,28)];});})")
                     assert len(widths) >= 3 and all(abs(drawn - expected) < 0.75 for _, drawn, expected in widths), widths
+                    link_click(browser)
+                    live_edits_keep_links(browser, base)
                     before=browser.evaluate("({page:document.querySelector('.page-count').textContent,scroll:document.getElementById('viewport').scrollTop,follow:document.getElementById('follow-return').hidden})")
                     browser.evaluate("document.querySelector('#toolbar [data-action=export]').click();true")
                     browser.wait("!document.getElementById('export-download').hidden")
