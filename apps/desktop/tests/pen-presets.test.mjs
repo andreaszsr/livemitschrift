@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {penPreferences, writingActionIds, updatedWritingPins} from '../.test-build/pen-presets.js';
+import {penPreferences, writingActionIds, updatedWritingPins, writingActionGroup, withWidthMenu} from '../.test-build/pen-presets.js';
 
 test('default presets expose writing actions only and return independent editable data', () => {
     const pen = penPreferences(null), next = penPreferences(null);
@@ -34,8 +34,8 @@ test('new favorites become visible while existing order and deliberately hidden 
     const marker = {markerColors:['#ffd400'], markerWidths:[14]};
     const oldIds = writingActionIds(penPreferences(marker));
     const nextIds = writingActionIds(penPreferences({...marker, colors:['#111111', '#222222', '#333333', '#444444', '#555555']}));
-    assert.deepEqual(updatedWritingPins(['pen', 'undo', 'color-0', 'width-1'], oldIds, nextIds),
-        ['pen', 'undo', 'color-0', 'width-1', 'color-4']);
+    assert.deepEqual(updatedWritingPins(['pen', 'undo', 'color-0', 'width'], oldIds, nextIds),
+        ['pen', 'undo', 'color-0', 'width', 'color-4']);
     assert.deepEqual(updatedWritingPins(['undo', 'color-4'], nextIds, oldIds), ['undo']);
 });
 
@@ -48,7 +48,7 @@ test('additional custom colors and widths survive saving beyond the former favor
     assert.deepEqual(penOnly, {colors, widths, color: colors[9], width:16});
     assert.equal(markerColor, markerColors[0]);
     assert.ok(writingActionIds(pen).includes('color-11'));
-    assert.ok(writingActionIds(pen).includes('width-9'));
+    assert.ok(writingActionIds(pen).includes('width') && !writingActionIds(pen).some(id => id.startsWith('width-')), 'one width button for any number of widths');
 });
 
 test('marker colors have their own validated palette and share the toolbar color slots', () => {
@@ -71,5 +71,14 @@ test('marker widths default to 8/14/20, are bounded like pen widths and share th
     assert.deepEqual(custom.markerWidths, [10, 18]); assert.equal(custom.markerWidth, 18);
     assert.equal(penPreferences({markerWidths:[6, 9, 12], markerWidth:99}).markerWidth, 9);
     const ids = writingActionIds(penPreferences({widths:[2], markerWidths:[8, 14, 20]}));
-    assert.deepEqual(ids.filter(id => id.startsWith('width-')), ['width-0', 'width-1', 'width-2']);
+    assert.deepEqual(ids.filter(id => id.startsWith('width')), ['width']);
+});
+
+test('the bar groups history, tools, objects, width and colors; old width favorites become one width button', () => {
+    assert.deepEqual(['undo', 'pen', 'laser', 'grid', 'shape', 'width', 'color-3'].map(writingActionGroup),
+        ['history', 'tools', 'tools', 'objects', 'objects', 'width', 'colors']);
+    assert.deepEqual(withWidthMenu(['undo', 'pen', 'width-0', 'width-1', 'color-0', 'width-2']), ['undo', 'pen', 'width', 'color-0']);
+    assert.deepEqual(withWidthMenu(['color-1', 'width-2', 'pen']), ['color-1', 'width', 'pen']);
+    assert.deepEqual(withWidthMenu(['undo', 'pen']), ['undo', 'pen'], 'widths moved to the menu stay there');
+    assert.deepEqual(withWidthMenu(['width', 'width-0']), ['width']);
 });

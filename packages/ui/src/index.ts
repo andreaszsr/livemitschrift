@@ -1,3 +1,4 @@
+import { strokeWidthBar } from './action-menu.js';
 import {toolbarDrag} from './customizer-drag.js';
 import {movePinnedAction} from './toolbar-order.js';
 import type {ToolbarDestination} from './toolbar-order.js';
@@ -53,6 +54,7 @@ export const icons: Record<string, string> = {
     'notebook-plus': '<path d="M14 21H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v8 M9 3v18 M19 15v6 M16 18h6"/>',
     toolbar: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M7 12h.01 M12 12h.01 M17 12h.01"/>',
     'note-list': '<path d="M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01"/>',
+    cut: '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.1 16 18 4 M15.9 16 6 4"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/>',
 };
 export function icon(name: string): string { return `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] ?? icons.more}</svg>`; }
@@ -76,6 +78,10 @@ export interface ToolbarAction {
     pressed?: boolean;
     color?: string;
     strokeWidth?: number;
+    /** Adjacent actions of different groups get a divider in the bar. */
+    group?: string;
+    /** A small arrow in the button's corner opens this menu (e.g. the shape choice). */
+    menu?: () => void;
 }
 export interface ToolbarPreferences {
     floating: boolean;
@@ -144,6 +150,15 @@ export class Toolbar {
             return null;
         const node = button(action.label, action.icon, () => { this.menu.hidden = true; action.run(); }, action.description);
         node.dataset.action = id;
+        if (action.menu && !labelled) {
+            // The corner arrow is part of the button: a click in that corner opens the menu.
+            node.classList.add('has-menu');
+            node.addEventListener('click', event => {
+                const rect = node.getBoundingClientRect();
+                if (event.clientX < rect.right - 14 || event.clientY < rect.bottom - 14) return;
+                event.stopImmediatePropagation(); this.menu.hidden = true; action.menu!();
+            }, {capture: true});
+        }
         node.disabled = action.disabled ?? false;
         if (action.pressed !== undefined)
             node.setAttribute('aria-pressed', String(action.pressed));
@@ -154,8 +169,7 @@ export class Toolbar {
         if (action.strokeWidth !== undefined) {
             // A straight bar whose thickness follows the stroke width, always in
             // the icon color, so widths never look like the round color swatches.
-            const thickness = Math.min(12, 1 + action.strokeWidth * .55), inset = 3 + thickness / 2;
-            node.innerHTML = `<svg class="pen-width-bar" viewBox="0 0 24 24" aria-hidden="true"><path d="M${inset} 12H${24 - inset}" fill="none" stroke="currentColor" stroke-width="${thickness.toFixed(2)}" stroke-linecap="round"/></svg>`;
+            node.innerHTML = strokeWidthBar(action.strokeWidth);
         }
         if (labelled) {
             const text = document.createElement('span');
@@ -208,10 +222,21 @@ export class Toolbar {
         this.host.append(...this.core);
         const strip = document.createElement('div');
         strip.className = 'toolbar-actions';
+        let group: string | undefined;
         for (const id of this.preferences.pinned) {
             const action = this.action(id);
-            if (action)
-                strip.append(action);
+            if (!action)
+                continue;
+            // Dividers follow the user's order: wherever the group changes.
+            const next = this.actions.find(item => item.id === id)?.group;
+            if (strip.childElementCount && next && group && next !== group) {
+                const divider = document.createElement('span');
+                divider.className = 'toolbar-divider';
+                divider.setAttribute('aria-hidden', 'true');
+                strip.append(divider);
+            }
+            group = next ?? group;
+            strip.append(action);
         }
         this.host.append(strip);
         const more = button('Weitere Aktionen und Leiste anpassen', 'more', () => this.openMenu(), 'Ausgeblendete Werkzeuge öffnen oder die Anordnung der Leiste ändern.');
@@ -254,12 +279,16 @@ export class Toolbar {
     private get vertical(): boolean { return getComputedStyle(this.host).flexDirection === 'column'; }
     private fit(): void {
         const actions = [...this.host.querySelectorAll<HTMLButtonElement>('.toolbar-actions>button')];
+        const dividers = [...this.host.querySelectorAll<HTMLElement>('.toolbar-actions>.toolbar-divider')];
         actions.forEach(action => { action.hidden = false; });
+        dividers.forEach(divider => { divider.hidden = false; });
         const vertical = this.vertical;
         for (const action of [...actions].reverse()) {
             if (vertical ? this.host.scrollHeight <= this.host.clientHeight + 1 : this.host.scrollWidth <= this.host.clientWidth + 1)
                 break;
             action.hidden = true;
+            // Actions overflow from the end, so a divider before a hidden action would trail.
+            for (const divider of dividers) divider.hidden = (divider.nextElementSibling as HTMLElement | null)?.hidden ?? true;
         }
         this.overflow = actions.filter(action => action.hidden).map(action => action.dataset.action!);
         this.position();
@@ -379,6 +408,8 @@ export class Toolbar {
     }
 }
 
+export { openActionMenu, actionAnchor, strokeWidthBar } from './action-menu.js';
+export type { ActionMenuItem } from './action-menu.js';
 export { ViewportZoom, zoomPreferences, zoomAnchor, zoomScrollDelta, zoomStep, ZOOM_STEPS, openZoomMenu } from './zoom.js';
 export type { ZoomPreferences } from './zoom.js';
 export { linkParts, linkedText } from './links.js';

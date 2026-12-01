@@ -65,6 +65,20 @@ fn zoom_to(webview:&Webview<Wry>,percent:u32)->TestResult<()>{
     if reached!=true {return Err(format!("Zoom menu did not reach {percent} %").into());}
     zoom_close(webview)
 }
+/// Choose a width from the width button's menu (index into the favorites).
+fn width_choose(webview:&Webview<Wry>,index:usize)->TestResult<()>{
+    action(webview,"width")?;wait_for(webview,"!!document.querySelector('.action-menu')")?;
+    click(webview,&format!(".action-menu [data-value='{index}']"))?;
+    wait_for(webview,"!document.querySelector('.action-menu')")
+}
+/// The width menu lists this favorite at the index; opened from the bar or from "…".
+fn width_listed(webview:&Webview<Wry>,index:usize,label:&str)->TestResult<()>{
+    if evaluate(webview,"!!document.querySelector('#toolbar .toolbar-actions [data-action=width]:not([hidden])')")?==true {action(webview,"width")?;}
+    else {click(webview,"#toolbar .toolbar-more")?;click(webview,"body>.toolbar-menu [data-action=width]")?;}
+    wait_for(webview,&format!("document.querySelector(\".action-menu [data-value='{index}'] span\")?.textContent==='{label}'"))?;
+    evaluate(webview,"document.querySelector('.action-menu')?.dispatchEvent(new Event('close'));true")?;
+    wait_for(webview,"!document.querySelector('.action-menu')")
+}
 fn saved(webview:&Webview<Wry>,count:usize)->TestResult<()>{wait_for(webview,&format!("document.getElementById('save-status')?.textContent==='Lokal gespeichert'&&document.getElementById('stroke-count')?.textContent==='{} {}'",count,if count==1{"Strich"}else{"Striche"}))}
 fn page(webview:&Webview<Wry>,number:usize)->TestResult<()>{wait_for(webview,&format!("document.querySelector('.page-count')?.textContent==='{} / 2'",number))}
 fn pdf(webview:&Webview<Wry>)->TestResult<()>{
@@ -147,7 +161,7 @@ fn start_sharing(webview:&Webview<Wry>)->TestResult<String>{
 }
 
 fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
-    wait_for(webview,"document.querySelector('#toolbar .connection-word')?.textContent==='Lokal'")?;
+    wait_for(webview,"document.querySelector('#toolbar .connection-word')?.textContent==='Lokal'&&document.querySelectorAll('#toolbar .toolbar-divider:not([hidden])').length>=2&&!!document.querySelector('#toolbar [data-action=width]')?.classList.contains('has-menu')")?;
     wait_for(webview,"document.getElementById('tools-panel').hidden&&!!document.querySelector('#toolbar [data-action=undo]')&&!document.querySelector('#toolbar [data-action=zoom]')&&!document.querySelector('#toolbar [data-action=import]')")?;
     control_help(webview)?;
     wait_for(webview,"document.querySelector('.connection-indicator')?.dataset.connection==='off'&&document.querySelector('.connection-indicator').title.includes('Nur lokal')")?;
@@ -188,10 +202,11 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     click(webview,"[aria-label='Farbe 5 entfernen']")?;click(webview,"[aria-label='Strichdicke 4 entfernen']")?;
     evaluate(webview,"(() => {const c=document.querySelector('[data-pen-color=\"pen-0\"]'),w=document.querySelector('[data-pen-width=\"pen-0\"]');c.value='#123456';c.dispatchEvent(new Event('input'));w.value='2';w.dispatchEvent(new Event('input'));return true;})()")?;
     click(webview,".pen-presets-form button[type=submit]")?;
-    wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'&&document.querySelector('#toolbar [data-action=width-0]').getAttribute('aria-label')==='Strichdicke 2'")?;
-    action(webview,"width-0")?;action(webview,"pen")?;
-    wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=width-0]').getAttribute('aria-pressed')==='true'")?;
-    action(webview,"width-1")?;
+    wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'")?;
+    width_listed(webview,0,"Strichdicke 2")?;
+    width_choose(webview,0)?;action(webview,"pen")?;
+    wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=width]').getAttribute('aria-label')==='Strichdicke 2'")?;
+    width_choose(webview,1)?;
     action(webview,"pen-presets")?;
     evaluate(webview,"(() => {const c=document.querySelector('[data-pen-color=\"pen-0\"]');c.value='#ffffff';c.dispatchEvent(new Event('input'));document.getElementById('editor-dialog').close();return true;})()")?;
     wait_for(webview,"document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'")?;
@@ -203,7 +218,7 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     wait_for(webview,"!!document.querySelector('.customizer-zone[data-target=toolbar] [data-id=undo]')&&!document.querySelector('.customizer-drop')")?;
     drag_action(webview,"eraser","menu",None,false)?;
     wait_for(webview,"!!document.querySelector('.customizer-zone[data-target=menu] [data-id=eraser]')&&!document.querySelector('#toolbar .toolbar-actions [data-action=eraser]')")?;
-    drag_action(webview,"eraser","toolbar",Some("width-0"),false)?;
+    drag_action(webview,"eraser","toolbar",Some("width"),false)?;
     wait_for(webview,"!!document.querySelector('#toolbar .toolbar-actions [data-action=eraser]')")?;
     click(webview,".customizer [data-action=pen-presets]")?;
     wait_for(webview,"!document.querySelector('.customizer').open&&document.querySelector('.pen-presets-form')!==null")?;
@@ -214,7 +229,8 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     }
     evaluate(webview,"(() => {const c=document.querySelector('[data-pen-color-hex=\"pen-6\"]');c.value='#118899';c.dispatchEvent(new Event('input'));return true;})()")?;
     click(webview,".pen-presets-form button[type=submit]")?;
-    wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=color-6]').style.getPropertyValue('--ink-color')==='#118899'&&document.querySelector('#toolbar [data-action=width-5]').getAttribute('aria-label')==='Strichdicke 12,35'")?;
+    wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=color-6]').style.getPropertyValue('--ink-color')==='#118899'")?;
+    width_listed(webview,5,"Strichdicke 12,35")?;
     println!("TOOLBAR_PASS independent panels without overlap, compact top panel, floating bar avoidance/restoration without moving paper; direct presets, configurable favorites, cancel and pen selection");
     Ok(())
 }
@@ -277,7 +293,7 @@ fn local(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     click(webview,"#drawer [aria-label='Drawer schließen']")?;
     // Configure the real shared toolbar through its accessible move buttons.
     click(webview,".toolbar-more")?;click(webview,".toolbar-menu [aria-label='Leiste anpassen']")?;
-    click(webview,".customizer [aria-label='Strichdicke 7 ins Menü']")?;
+    click(webview,".customizer .customizer-row[data-id=width] button[aria-label$='ins Menü']")?;
     evaluate(webview,"document.querySelector('.customizer').close();true")?;
     println!("WORKFLOW_PASS temporary lower-button erasing/restore, anchored pinch and locked zoom");
     println!("WORKFLOW_PASS seeded ink, two PDF pages, separate ink, eraser, undo/redo, long page, bounded canvas, zoom and invalid import");
@@ -285,10 +301,11 @@ fn local(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
 }
 fn live(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     saved(webview,2)?;page(webview,1)?;pdf(webview)?;
-    wait_for(webview,"document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'&&document.querySelector('#toolbar [data-action=width-0]').getAttribute('aria-label')==='Strichdicke 2'")?;
-    wait_for(webview,"document.querySelector('#toolbar .toolbar-actions>button').dataset.action==='color-0'&&document.querySelector('#toolbar [data-action=color-6]').style.getPropertyValue('--ink-color')==='#118899'&&document.querySelector('#toolbar [data-action=width-5]').getAttribute('aria-label')==='Strichdicke 12,35'")?;
+    wait_for(webview,"document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'")?;
+    wait_for(webview,"document.querySelector('#toolbar .toolbar-actions>button').dataset.action==='color-0'&&document.querySelector('#toolbar [data-action=color-6]').style.getPropertyValue('--ink-color')==='#118899'")?;
     wait_for(webview,"Math.abs(document.getElementById('paper').getBoundingClientRect().width-900)<1&&document.querySelector('#tools-panel [data-action=zoom]').getAttribute('aria-label').includes('fixiert')")?;
-    wait_for(webview,"!document.getElementById('toolbar').classList.contains('floating')&&!document.querySelector('#toolbar [data-action=width-2]')&&!document.querySelector('#toolbar [data-action=zoom]')")?;
+    wait_for(webview,"!document.getElementById('toolbar').classList.contains('floating')&&!document.querySelector('#toolbar .toolbar-actions [data-action=width]')&&!document.querySelector('#toolbar [data-action=zoom]')")?;
+    width_listed(webview,0,"Strichdicke 2")?;width_listed(webview,5,"Strichdicke 12,35")?;
     scroll(webview,4800.0)?;painted(webview,400.0,5000.0,true)?;
     let url=start_sharing(webview)?;fs::write(directory.join("read-url"),&url)?;
     let first=reader(webview,"workflow-reader-a",&url,1000.0)?;
@@ -418,10 +435,11 @@ fn library(webview:&Webview<Wry>,directory:&Path)->TestResult<()> {
     action(webview,"shape")?;
     wait_for(webview,"document.querySelector('#toolbar [data-action=shape]').getAttribute('aria-pressed')==='true'")?;
     shape(webview,(300.0,300.0),(500.0,420.0))?;saved(webview,before+1)?;
-    action(webview,"shape")?;click(webview,"#editor-dialog [data-shape=circle]")?;
+    wait_for(webview,"document.querySelector('#toolbar [data-action=shape]')?.classList.contains('has-menu')")?;
+    action(webview,"shape")?;click(webview,".action-menu [data-value=circle]")?;
     shape(webview,(700.0,400.0),(760.0,400.0))?;saved(webview,before+2)?;
     action(webview,"snap")?;
-    action(webview,"shape")?;click(webview,"#editor-dialog [data-shape=quadrant]")?;
+    action(webview,"shape")?;click(webview,".action-menu [data-value=quadrant]")?;
     let path=shape(webview,(310.0,620.0),(520.0,480.0))?;saved(webview,before+4)?;
     // Without a page grid, snapping uses 5 mm (1200 units = 210 mm): the origin lies on that grid.
     if evaluate(webview,&format!("(() => {{const s=5*1200/210;return {}.startsWith(`M${{Math.round(310/s)*s}} ${{Math.round(620/s)*s}}L`);}})()",serde_json::to_string(&path)?))?!=true {
@@ -476,8 +494,10 @@ fn library(webview:&Webview<Wry>,directory:&Path)->TestResult<()> {
     // Undo clears the selection; a lasso tap on the image selects it again.
     drag_image(webview,0.5,0.5,0.0,0.0)?;
     wait_for(webview,"!document.querySelector('.image-selection').hidden")?;
-    evaluate(webview,"document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true}));true")?;
-    wait_for(webview,"document.querySelectorAll('.image-layer img').length===0&&document.querySelector('.image-selection').hidden")?;
+    // A selected image shows the selection bar; its "Löschen" deletes the image and hides the bar.
+    wait_for(webview,"!document.querySelector('.selection-bar').hidden&&[...document.querySelectorAll('.selection-bar button')].map(b=>b.textContent).join()==='Kopieren,Ausschneiden,Löschen'")?;
+    evaluate(webview,"[...document.querySelectorAll('.selection-bar button')].find(b=>b.textContent==='Löschen').click();true")?;
+    wait_for(webview,"document.querySelectorAll('.image-layer img').length===0&&document.querySelector('.image-selection').hidden&&document.querySelector('.selection-bar').hidden")?;
     evaluate(webview,"(() => {const v=document.getElementById('viewport').getBoundingClientRect();window.dispatchEvent(new CustomEvent('livemitschrift-native-input',{detail:{phase:'move',x:v.left+300,y:v.top+250,pointerType:'mouse',pressure:0,buttons:0,button:-1,eraser:false}}));return true;})()")?;
     evaluate(webview,&format!("(() => {{{TEST_IMAGE}(200,100).then(t=>{{document.dispatchEvent(new ClipboardEvent('paste',{{clipboardData:t,bubbles:true}}));return true;}});return true;}})()"))?;
     wait_for(webview,"(() => {const i=document.querySelector('.image-layer img');return !!i&&i.complete&&i.naturalWidth===200;})()")?;
@@ -528,6 +548,15 @@ fn library(webview:&Webview<Wry>,directory:&Path)->TestResult<()> {
     wait_for(webview,"document.querySelector('.text-editor textarea')?.value.startsWith('Skript zur Vorlesung')")?;
     evaluate(webview,"document.querySelector('.text-editor textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true")?;
     wait_for(webview,"!document.querySelector('.text-editor')&&document.querySelectorAll('.text-layer .text-box').length===1")?;
+    // The selection bar offers editing; Esc ends it again.
+    evaluate(webview,"(() => {const r=document.querySelector('.text-layer .text-box').getBoundingClientRect(),send=(phase,buttons)=>window.dispatchEvent(new CustomEvent('livemitschrift-native-input',{detail:{phase,x:r.left+20,y:r.top+10,pointerType:'mouse',pressure:0,buttons,button:0,eraser:false}}));send('down',1);send('up',0);return true;})()")?;
+    wait_for(webview,"!document.querySelector('.selection-bar').hidden&&[...document.querySelectorAll('.selection-bar button')].map(b=>b.textContent).join()==='Bearbeiten,Kopieren,Ausschneiden,Löschen'")?;
+    evaluate(webview,"[...document.querySelectorAll('.selection-bar button')].find(b=>b.textContent==='Bearbeiten').click();true")?;
+    wait_for(webview,"!!document.querySelector('.text-editor textarea')&&document.querySelector('.selection-bar').hidden")?;
+    evaluate(webview,"document.querySelector('.text-editor textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true")?;
+    wait_for(webview,"!document.querySelector('.text-editor')")?;
+    // Let the next tap count as a new tap, not as the second half of a double tap (450 ms).
+    thread::sleep(Duration::from_millis(600));
     // Delete and undo.
     evaluate(webview,"(() => {const r=document.querySelector('.text-layer .text-box').getBoundingClientRect(),send=(phase,buttons)=>window.dispatchEvent(new CustomEvent('livemitschrift-native-input',{detail:{phase,x:r.left+20,y:r.top+10,pointerType:'mouse',pressure:0,buttons,button:0,eraser:false}}));send('down',1);send('up',0);return true;})()")?;
     wait_for(webview,"!document.querySelector('.text-selection').hidden")?;
