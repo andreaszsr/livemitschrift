@@ -47,6 +47,24 @@ fn action(webview:&Webview<Wry>,id:&str)->TestResult<()>{
         click(webview,&format!("#editor-dialog .settings-actions [data-action='{id}']"))
     }
 }
+/// Open the zoom menu (tools panel in the editor, bar in a reader) and click one of its controls.
+fn zoom_menu(webview:&Webview<Wry>,selector:&str)->TestResult<()>{
+    if evaluate(webview,"!document.querySelector('.zoom-menu')")?==true {action(webview,"zoom")?;}
+    wait_for(webview,"!!document.querySelector('.zoom-menu')")?;
+    click(webview,&format!(".zoom-menu {selector}"))
+}
+fn zoom_close(webview:&Webview<Wry>)->TestResult<()>{
+    evaluate(webview,"document.querySelector('.zoom-menu')?.dispatchEvent(new Event('close'));true")?;
+    wait_for(webview,"!document.querySelector('.zoom-menu')")
+}
+fn zoom_lock(webview:&Webview<Wry>)->TestResult<()>{zoom_menu(webview,"[data-zoom=lock]")?;zoom_close(webview)}
+/// Step through the menu's presets until the given magnification.
+fn zoom_to(webview:&Webview<Wry>,percent:u32)->TestResult<()>{
+    zoom_menu(webview,"output")?;
+    let reached=evaluate(webview,&format!("(() => {{const m=document.querySelector('.zoom-menu'),v=()=>parseInt(m.querySelector('output').textContent);for(let i=0;i<12&&v()!=={percent};i++)m.querySelector(v()<{percent}?'[data-zoom-step=\\'1\\']':'[data-zoom-step=\\'-1\\']').click();return v()==={percent};}})()"))?;
+    if reached!=true {return Err(format!("Zoom menu did not reach {percent} %").into());}
+    zoom_close(webview)
+}
 fn saved(webview:&Webview<Wry>,count:usize)->TestResult<()>{wait_for(webview,&format!("document.getElementById('save-status')?.textContent==='Lokal gespeichert'&&document.getElementById('stroke-count')?.textContent==='{} {}'",count,if count==1{"Strich"}else{"Striche"}))}
 fn page(webview:&Webview<Wry>,number:usize)->TestResult<()>{wait_for(webview,&format!("document.querySelector('.page-count')?.textContent==='{} / 2'",number))}
 fn pdf(webview:&Webview<Wry>)->TestResult<()>{
@@ -225,16 +243,25 @@ fn local(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     }
     scroll(webview,4800.0)?;action(webview,"color-1")?;draw(webview,400.0,5000.0)?;saved(webview,2)?;painted(webview,400.0,5000.0,true)?;
     wait_for(webview,"document.getElementById('page').height<=(document.getElementById('viewport').clientHeight+3)*devicePixelRatio&&document.getElementById('paper').getBoundingClientRect().height>document.getElementById('viewport').clientHeight*4")?;
-    action(webview,"zoom")?;evaluate(webview,"document.getElementById('zoom').value='125';document.getElementById('zoom').dispatchEvent(new Event('change'));document.getElementById('editor-dialog').close();true")?;
+    zoom_to(webview,125)?;
     painted(webview,400.0,5000.0,true)?;
     evaluate(webview,"(() => {const p=document.getElementById('paper').getBoundingClientRect(),v=document.getElementById('viewport').getBoundingClientRect(),x=(v.left+v.right)/2,y=(v.top+v.bottom)/2;window.__zoomAnchor={x:(x-p.left)*1200/p.width,y:(y-p.top)*1200/p.width};window.dispatchEvent(new CustomEvent('livemitschrift-native-zoom',{detail:{phase:'change',magnification:.2,x,y}}));return true;})()")?;
     wait_for(webview,"(() => {const p=document.getElementById('paper').getBoundingClientRect(),v=document.getElementById('viewport').getBoundingClientRect();return Math.abs(p.width-1800)<1&&Math.abs(((v.left+v.right)/2-p.left)*1200/p.width-window.__zoomAnchor.x)<1&&Math.abs(((v.top+v.bottom)/2-p.top)*1200/p.width-window.__zoomAnchor.y)<1;})()")?;
-    action(webview,"zoom-lock")?;
+    zoom_lock(webview)?;
     evaluate(webview,"window.dispatchEvent(new CustomEvent('livemitschrift-native-zoom',{detail:{phase:'change',magnification:.5,x:500,y:400}}));requestAnimationFrame(()=>{window.__zoomLockDone=true;});true")?;
     wait_for(webview,"window.__zoomLockDone&&Math.abs(document.getElementById('paper').getBoundingClientRect().width-1800)<1")?;
-    action(webview,"zoom-lock")?;action(webview,"zoom")?;
-    evaluate(webview,"document.getElementById('zoom').value='75';document.getElementById('zoom').dispatchEvent(new Event('change'));document.getElementById('editor-dialog').close();true")?;
-    action(webview,"zoom-lock")?;
+    // A locked zoom ignores the shortcuts; unlocked, ⌘+/⌘−/⌘0/⌘9 change it.
+    evaluate(webview,"document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'-',metaKey:true,bubbles:true,cancelable:true}));true")?;
+    wait_for(webview,"Math.abs(document.getElementById('paper').getBoundingClientRect().width-1800)<1&&document.querySelector('#tools-panel [data-action=zoom]').getAttribute('aria-label').includes('fixiert')")?;
+    zoom_lock(webview)?;
+    evaluate(webview,"document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'-',metaKey:true,bubbles:true,cancelable:true}));true")?;
+    wait_for(webview,"Math.abs(document.getElementById('paper').getBoundingClientRect().width-1500)<1")?;
+    evaluate(webview,"document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'0',metaKey:true,bubbles:true,cancelable:true}));true")?;
+    wait_for(webview,"document.querySelector('#tools-panel [data-action=zoom]').getAttribute('aria-label')==='Zoom: Fensterbreite'")?;
+    zoom_menu(webview,"[data-zoom=page]")?;
+    wait_for(webview,"!document.querySelector('.zoom-menu')&&/^Zoom: \\d+ %$/.test(document.querySelector('#tools-panel [data-action=zoom]').getAttribute('aria-label'))&&document.getElementById('viewport').scrollTop===0")?;
+    zoom_to(webview,75)?;
+    zoom_lock(webview)?;
     select_pdf(webview,b"not a valid PDF","broken.pdf")?;wait_for(webview,"!document.getElementById('error').hidden")?;saved(webview,2)?;page(webview,1)?;
     evaluate(webview,"document.getElementById('error').hidden=true;true")?;
     action(webview,"placement")?;wait_for(webview,"!document.getElementById('toolbar').classList.contains('floating')")?;
@@ -255,7 +282,7 @@ fn live(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     saved(webview,2)?;page(webview,1)?;pdf(webview)?;
     wait_for(webview,"document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'&&document.querySelector('#toolbar [data-action=width-0]').getAttribute('aria-label')==='Strichdicke 2'")?;
     wait_for(webview,"document.querySelector('#toolbar .toolbar-actions>button').dataset.action==='color-0'&&document.querySelector('#toolbar [data-action=color-6]').style.getPropertyValue('--ink-color')==='#118899'&&document.querySelector('#toolbar [data-action=width-5]').getAttribute('aria-label')==='Strichdicke 12,35'")?;
-    wait_for(webview,"Math.abs(document.getElementById('paper').getBoundingClientRect().width-900)<1&&document.querySelector('#tools-panel [data-action=zoom-lock]').getAttribute('aria-pressed')==='true'")?;
+    wait_for(webview,"Math.abs(document.getElementById('paper').getBoundingClientRect().width-900)<1&&document.querySelector('#tools-panel [data-action=zoom]').getAttribute('aria-label').includes('fixiert')")?;
     wait_for(webview,"!document.getElementById('toolbar').classList.contains('floating')&&!document.querySelector('#toolbar [data-action=width-2]')&&!document.querySelector('#toolbar [data-action=zoom]')")?;
     scroll(webview,4800.0)?;painted(webview,400.0,5000.0,true)?;
     let url=start_sharing(webview)?;fs::write(directory.join("read-url"),&url)?;
@@ -264,8 +291,8 @@ fn live(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     painted(first.as_ref(),400.0,5000.0,true)?;
     evaluate(first.as_ref(),"document.getElementById('viewport').dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-20,clientX:400,clientY:400,bubbles:true,cancelable:true}));true")?;
     wait_for(first.as_ref(),"!document.getElementById('follow-return').hidden&&document.getElementById('paper').getBoundingClientRect().width>1000")?;
-    action(first.as_ref(),"zoom-lock")?;action(first.as_ref(),"zoom-lock")?;action(first.as_ref(),"zoom")?;
-    evaluate(first.as_ref(),"const z=document.querySelector('#viewer-dialog select');z.value='fit';z.dispatchEvent(new Event('change'));document.getElementById('viewer-dialog').close();true")?;
+    zoom_lock(first.as_ref())?;zoom_lock(first.as_ref())?;
+    zoom_menu(first.as_ref(),"[data-zoom=fit]")?;wait_for(first.as_ref(),"!document.querySelector('.zoom-menu')")?;
     click(first.as_ref(),"#follow-return")?;
     // A shorter reader must follow scrolling, not chase ink below its viewport.
     evaluate(first.as_ref(),"(() => {const v=document.getElementById('viewport');v.style.flex='none';v.style.height='320px';return true;})()")?;

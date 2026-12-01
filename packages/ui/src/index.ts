@@ -335,7 +335,7 @@ export class Toolbar {
     }
 }
 
-export { ViewportZoom, zoomPreferences, zoomAnchor, zoomScrollDelta, addZoomLockAction, zoomControls } from './zoom.js';
+export { ViewportZoom, zoomPreferences, zoomAnchor, zoomScrollDelta, zoomStep, ZOOM_STEPS, openZoomMenu } from './zoom.js';
 export type { ZoomPreferences } from './zoom.js';
 export { linkParts, linkedText } from './links.js';
 export type { TextPart } from './links.js';

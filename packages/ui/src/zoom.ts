@@ -7,15 +7,20 @@ interface ZoomOptions {
   beforeChange?(): void;
   gesture?(): void;
   changed(): void;
-  /** Height of the current PDF slide in document units, or null for blank pages. */
-  slideHeight?(): number | null;
+  /** Height of the used part of the page (slide and annotations) in document units, or null for an empty page. */
+  contentHeight?(): number | null;
 }
-/** Named modes: fit the window width, or show the whole slide (width and height). */
+/**
+ * Magnification bounds in percent. Below the smallest step (25 %) only "Ganze
+ * Seite" and pinching go, so that long pages fit a small window.
+ */
+const MIN_ZOOM = 10, MAX_ZOOM = 400;
+/** Named modes: fit the window width, or show the whole used page (width and height). */
 const MODES = ['fit', 'page'];
 export function zoomPreferences(value: unknown): ZoomPreferences {
   const candidate = value && typeof value === 'object' ? value as Partial<ZoomPreferences> : {};
   const number = Number(candidate.value);
-  const mode = MODES.includes(String(candidate.value)) ? String(candidate.value) : !Number.isFinite(number) || number < 25 || number > 400 ? 'fit' : String(number);
+  const mode = MODES.includes(String(candidate.value)) ? String(candidate.value) : !Number.isFinite(number) || number < MIN_ZOOM || number > MAX_ZOOM ? 'fit' : String(number);
   return {value: mode, locked: candidate.locked === true};
 }
 /** Screen → document before resizing, then document → screen afterwards. */
@@ -27,16 +32,13 @@ export function zoomScrollDelta(bounds: Bounds, width: number, anchor: Position,
   const scale = bounds.width / width;
   return {x: bounds.left + anchor.x * scale - target.x, y: bounds.top + anchor.y * scale - target.y};
 }
-/** Offer the new lock action once while preserving earlier toolbar choices. */
-export function addZoomLockAction(toolbar: unknown, savedZoom: unknown): unknown {
-  if (savedZoom != null || !toolbar || typeof toolbar !== 'object') return toolbar;
-  const state = toolbar as {pinned?: unknown};
-  if (!Array.isArray(state.pinned) || state.pinned.includes('zoom-lock')) return toolbar;
-  const pinned = [...state.pinned], index = pinned.indexOf('zoom');
-  pinned.splice(index < 0 ? pinned.length : index + 1, 0, 'zoom-lock');
-  return {...state, pinned};
+/** Zoom steps of the zoom menu and the ⌘+/⌘− shortcuts, in percent. */
+export const ZOOM_STEPS = [25, 50, 75, 100, 125, 150, 200, 300, 400];
+/** The next step above (direction 1) or below (−1) a magnification; half a percent counts as equal. */
+export function zoomStep(percent: number, direction: 1 | -1): number {
+  const next = direction > 0 ? ZOOM_STEPS.find(step => step > percent + .5) : [...ZOOM_STEPS].reverse().find(step => step < percent - .5);
+  return next ?? (direction > 0 ? ZOOM_STEPS.at(-1)! : ZOOM_STEPS[0]!);
 }
-
 /** Document zoom shared by native AppKit pinch, browser trackpads and touch. */
 export class ViewportZoom {
   private state: ZoomPreferences = {value: 'fit', locked: false};
@@ -95,13 +97,20 @@ export class ViewportZoom {
   get value(): string {return this.state.value;}
   get locked(): boolean {return this.state.locked;}
   get label(): string {return `${Math.round(this.paper.getBoundingClientRect().width / this.page.width * 100)} %`;}
+  /** Current magnification in percent, also for the named modes. */
+  get percent(): number {return this.paper.getBoundingClientRect().width / this.page.width * 100;}
+  /** Short state for the zoom button: a named mode or the percentage. */
+  get modeLabel(): string {return this.state.value === 'page' ? 'Ganze Seite' : this.state.value === 'fit' ? 'Fensterbreite' : this.label;}
+  /** One zoom step up or down, kept centered. */
+  step(direction: 1 | -1): void {this.set(String(zoomStep(this.percent, direction)));}
   configure(value: unknown): void {this.state = zoomPreferences(value); this.resize(); if (this.state.locked && MODES.includes(this.state.value)) {this.state.value = String(this.paper.getBoundingClientRect().width / this.page.width * 100); this.resize();}}
   /**
-   * Paper width in CSS pixels for "whole slide": the slide's document height
-   * maps to the viewport's inner height, so width = innerHeight * pageWidth / slideHeight.
+   * Paper width in CSS pixels for "whole page": the document height of the used
+   * page (slide and annotations) maps to the viewport's inner height, so
+   * width = innerHeight * pageWidth / contentHeight. An empty page fits the width.
    */
   private pageModeWidth(): string {
-    const slide = this.options.slideHeight?.() ?? null;
+    const slide = this.options.contentHeight?.() ?? null;
     if (!slide || slide <= 0) return '100%';
     const style = getComputedStyle(this.viewport);
     const height = this.viewport.clientHeight - parseFloat(style.paddingTop || '0') - 4;
@@ -116,6 +125,21 @@ export class ViewportZoom {
   set(value: string): void {
     if (this.locked) return;
     this.cancel(); this.apply(zoomPreferences({value}).value, this.center(), this.center());
+  }
+  /**
+   * "Ganze Seite": one fixed magnification at which the used page (slide and
+   * annotations) fits the window, shown from the top. Later content does not
+   * change it; choosing it again fits again.
+   */
+  fitPage(): void {
+    if (this.locked) return;
+    this.cancel();
+    const previous = this.state.value;
+    this.state.value = 'page'; this.resize();
+    const percent = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.percent));
+    this.state.value = previous; this.resize();
+    this.apply(String(Math.round(percent * 10) / 10), this.center(), this.center());
+    this.viewport.scrollTop = 0; this.viewport.scrollLeft = 0;
   }
   setLocked(locked: boolean): void {
     this.cancel(); this.options.beforeChange?.();
@@ -135,7 +159,7 @@ export class ViewportZoom {
       this.frame = null; const pending = this.pending; this.pending = null;
       if (!pending || this.locked || this.options.enabled?.() === false || document.querySelector('dialog[open]')) return;
       const percent = this.paper.getBoundingClientRect().width / this.page.width * 100;
-      this.apply(String(Math.max(25, Math.min(400, percent * pending.factor))), pending.from, pending.to);
+      this.apply(String(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, percent * pending.factor))), pending.from, pending.to);
     });
   }
   private apply(value: string, from: Position, to: Position): void {
@@ -148,26 +172,78 @@ export class ViewportZoom {
   }
 }
 
-export function zoomControls(zoom: ViewportZoom): HTMLElement {
-  const root = document.createElement('div'), select = document.createElement('select');
-  select.setAttribute('aria-label', 'Zoom');
-  select.title = 'Vergrößerung wählen, die Seite an die Fensterbreite anpassen oder die ganze Folie ohne Scrollen zeigen.';
-  const label = document.createElement('label'); label.className = 'input-rate-option';
-  const lock = document.createElement('input'); lock.type = 'checkbox'; lock.setAttribute('aria-label', 'Zoom fixieren');
-  label.title = lock.title = 'Aktuelle Vergrößerung sperren. Zwei-Finger-Gesten und Zoomauswahl verändern sie dann nicht.';
-  const sync = (): void => {
-    const values = ['fit', 'page', '25', '50', '75', '100', '125', '150', '200', '300', '400'];
-    if (!values.includes(zoom.value)) values.push(zoom.value);
-    select.replaceChildren();
-    for (const value of values) {
-      const option = document.createElement('option'); option.value = value;
-      option.textContent = value === 'fit' ? 'An Fensterbreite anpassen' : value === 'page' ? 'Ganze Folie zeigen' : `${Math.round(Number(value))} %`;
-      option.selected = value === zoom.value; select.append(option);
-    }
-    select.disabled = zoom.locked; lock.checked = zoom.locked;
+interface ZoomMenuOptions {
+  /** Show the desktop keyboard shortcuts next to the entries. */
+  shortcuts?: boolean;
+}
+/**
+ * A small menu below (or beside a vertical rail) the zoom button instead of a
+ * dialog: whole page, window width, steps and the lock. It closes on a choice,
+ * Escape, a click elsewhere, blur or resize; steps keep it open.
+ */
+export function openZoomMenu(zoom: ViewportZoom, anchor: HTMLElement, options: ZoomMenuOptions = {}): void {
+  // A second click on the zoom button closes the menu.
+  const open = document.querySelector('.zoom-menu');
+  if (open) { open.dispatchEvent(new Event('close')); return; }
+  const menu = document.createElement('div');
+  menu.className = 'toolbar-menu zoom-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Zoom');
+  const close = (): void => {
+    menu.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    window.removeEventListener('keydown', escape, true);
+    window.removeEventListener('blur', close); window.removeEventListener('resize', close);
   };
-  select.addEventListener('change', () => {zoom.set(select.value); sync();});
-  lock.addEventListener('change', () => {zoom.setLocked(lock.checked); sync();});
-  label.append(lock, document.createTextNode('Zoom fixieren')); root.append(select, label); sync();
-  return root;
+  const outside = (event: PointerEvent): void => { if (!menu.contains(event.target as Node) && !anchor.contains(event.target as Node)) close(); };
+  const escape = (event: KeyboardEvent): void => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); anchor.focus(); } };
+  menu.addEventListener('close', close);
+  const entry = (mode: 'page' | 'fit', label: string, key: string, description: string): HTMLButtonElement => {
+    const node = document.createElement('button');
+    node.type = 'button'; node.dataset.zoom = mode; node.title = description;
+    node.setAttribute('role', mode === 'fit' ? 'menuitemradio' : 'menuitem');
+    const text = document.createElement('span'); text.textContent = label; node.append(text);
+    if (options.shortcuts) { const hint = document.createElement('kbd'); hint.textContent = key; node.append(hint); }
+    node.addEventListener('click', () => { if (mode === 'page') zoom.fitPage(); else zoom.set(mode); close(); });
+    return node;
+  };
+  const page = entry('page', 'Ganze Seite', '⌘9', 'Alles auf der Seite ohne Scrollen zeigen: Folie, Striche, Bilder und Textfelder.');
+  const fit = entry('fit', 'Fensterbreite', '⌘0', 'Die Seite an die Fensterbreite anpassen.');
+  const steps = document.createElement('div'); steps.className = 'zoom-steps';
+  const value = document.createElement('output'); value.setAttribute('aria-live', 'polite');
+  const stepButton = (direction: 1 | -1): HTMLButtonElement => {
+    const node = document.createElement('button');
+    node.type = 'button'; node.dataset.zoomStep = String(direction); node.textContent = direction > 0 ? '+' : '−';
+    node.setAttribute('aria-label', direction > 0 ? 'Größer' : 'Kleiner');
+    node.title = (direction > 0 ? 'Eine Stufe größer' : 'Eine Stufe kleiner') + (options.shortcuts ? (direction > 0 ? ' (⌘+).' : ' (⌘−).') : '.');
+    node.addEventListener('click', () => { zoom.step(direction); sync(); });
+    return node;
+  };
+  const smaller = stepButton(-1), larger = stepButton(1);
+  steps.append(smaller, value, larger);
+  const lockLabel = document.createElement('label'); lockLabel.className = 'zoom-lock';
+  const lock = document.createElement('input'); lock.type = 'checkbox'; lock.setAttribute('role', 'switch'); lock.dataset.zoom = 'lock';
+  lockLabel.title = lock.title = 'Aktuelle Vergrößerung sperren. Zwei-Finger-Gesten und Zoomauswahl verändern sie dann nicht.';
+  lockLabel.append(document.createTextNode('Zoom fixieren'), lock);
+  lock.addEventListener('change', () => { zoom.setLocked(lock.checked); sync(); });
+  const sync = (): void => {
+    value.textContent = zoom.label;
+    for (const node of [page, fit, smaller, larger]) node.disabled = zoom.locked;
+    fit.setAttribute('aria-checked', String(zoom.value === 'fit'));
+    lock.checked = zoom.locked;
+  };
+  const separator = (): HTMLHRElement => document.createElement('hr');
+  menu.append(page, fit, separator(), steps, separator(), lockLabel);
+  document.body.append(menu);
+  sync();
+  // Below a horizontal bar or panel; beside a vertical rail.
+  const rect = anchor.getBoundingClientRect(), host = anchor.closest('.toolbar-host');
+  const beside = host !== null && getComputedStyle(host).flexDirection === 'column';
+  const left = beside ? rect.right + 6 : rect.left, top = beside ? rect.top : rect.bottom + 6;
+  menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8))}px`;
+  document.addEventListener('pointerdown', outside, true);
+  window.addEventListener('keydown', escape, true);
+  window.addEventListener('blur', close); window.addEventListener('resize', close);
+  (zoom.locked ? lock : page).focus();
 }

@@ -17,6 +17,7 @@ export * from "./shapes.js";
 export * from "./images.js";
 export * from "./texts.js";
 export * from "./text-layout.js";
+export * from "./page-extent.js";
 export type { FontMetrics } from "./text-metrics.js";
 export { MONO_METRICS, SANS_METRICS } from "./text-metrics.js";
 export * from "./links.js";

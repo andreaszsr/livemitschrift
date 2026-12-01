@@ -1,4 +1,4 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, notebookPdfPlacement, PAGE_SIZE, PenInput, ViewportInkRenderer } from '@livemitschrift/core';
+import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, ViewportInkRenderer } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
 import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
@@ -9,7 +9,7 @@ import { TextEditor } from './text-editor.js';
 import sansFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftSans.ttf?url';
 import monoFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftMono.ttf?url';
 import { loadPdfDocument, NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { button, escapeHtml, icon, ImageLayer, TextLayer, Toolbar, toolbarPreferences, ViewportZoom, zoomControls } from '@livemitschrift/ui';
+import { button, escapeHtml, icon, ImageLayer, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
 import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
 import { closeApp, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
@@ -157,7 +157,7 @@ class Editor {
             native: nativeInputAvailable(), enabled: () => this.ready && !this.busy && !this.closing,
             beforeChange: () => this.input?.finish(),
             changed: () => {this.preference('zoom-editor', JSON.stringify(this.zoom.preferences)); this.renderer.redraw(); this.viewChanged(this.renderer.visibleY); this.updateToolbar();},
-            slideHeight: () => this.current.background ? notebookPdfPlacement(this.current.background).height : null,
+            contentHeight: () => pageContentHeight(this.current),
         });
         this.laser = new LaserPointer(this.paper, this.pageSize);
         this.selectionOverlay = new SelectionOverlay(this.paper, this.pageSize);
@@ -686,6 +686,15 @@ class Editor {
                 this.undoRedo(event.shiftKey);
             }
             const clip = (event.metaKey || event.ctrlKey) && !event.altKey ? event.key.toLowerCase() : '';
+            // Zoom shortcuts as in browsers and PDF viewers; a locked zoom ignores them.
+            if (['+', '=', '-', '0', '9'].includes(clip)) {
+                event.preventDefault();
+                this.input.finish();
+                if (clip === '0') this.zoom.set('fit');
+                else if (clip === '9') this.zoom.fitPage();
+                else this.zoom.step(clip === '-' ? -1 : 1);
+                return;
+            }
             if ((clip === 'c' || clip === 'x') && this.selection.length) { event.preventDefault(); this.copySelection(clip === 'x'); return; }
             if ((clip === 'c' || clip === 'x') && this.selectedImage) { event.preventDefault(); this.copyImage(clip === 'x'); return; }
             if ((clip === 'c' || clip === 'x') && this.selectedText) { event.preventDefault(); this.copyText(clip === 'x'); return; }
@@ -1282,12 +1291,11 @@ class Editor {
             eraser: 'Berührte handschriftliche Striche vollständig entfernen. Der PDF-Hintergrund bleibt erhalten (Taste E).',
             image: 'Ein Bild (PNG, JPEG, auch Screenshots) auf die aktuelle Seite setzen. Alternativ mit ⌘V einfügen oder aus dem Finder auf die Seite ziehen. Mit dem Lasso antippen zum Verschieben, Skalieren an den Ecken, ⌫ zum Löschen.',
             'blank-page': 'Direkt nach der aktuellen Seite eine leere Schreibseite einfügen.',
-            zoom: 'Vergrößerung, Anpassung an die Fensterbreite und Zoom-Sperre einstellen.',
+            zoom: 'Zoom: ganze Seite (⌘9), Fensterbreite (⌘0), Stufen (⌘+ und ⌘−) und Zoom fixieren.',
             text: 'Textfeld: auf die Seite tippen und schreiben, ein Textfeld antippen zum Bearbeiten. Links mit https:// werden für Studierende anklickbar (Taste T).',
             shape: `${SHAPE_LABELS[this.shapeKind]} zeichnen: ${SHAPE_HINTS[this.shapeKind]} Erneut tippen, um Rechteck, Kreis, Koordinatensystem oder Achsenkreuz zu wählen.`,
             snap: 'Ecken, Mittelpunkte, Achsen und die Enden gerader Linien auf Rasterpunkte setzen. Ohne Raster auf der Seite gilt ein 5-mm-Raster.',
             grid: 'Karo-, Linien- oder Punktraster für Notizbuch, Thema oder Seite einstellen. Nur für Sie sichtbar, nicht für Studierende und nicht im PDF-Export.',
-            'zoom-lock': this.zoom.locked ? 'Änderungen der Vergrößerung wieder erlauben.' : 'Aktuelle Vergrößerung sperren, damit Zwei-Finger-Gesten sie nicht versehentlich ändern.',
             share: 'Serververbindung einrichten und das gesamte Notizbuch über einen schreibgeschützten Browserlink teilen.',
             export: 'Das aktuelle Thema mit PDF-Hintergründen und Handschrift als PDF speichern.',
             backup: 'Das gesamte Notizbuch mit allen Themen, Seiten und PDFs als portable Sicherung speichern.',
@@ -1335,8 +1343,7 @@ class Editor {
         ];
         // The panel keeps lecture actions; rarely used administration opens a dialog.
         this.renderTools([
-            action('zoom', `Zoom und Ansicht · ${this.zoom.label}`, 'zoom', () => { this.input.finish(); this.zoomOptions(); }),
-            action('zoom-lock', this.zoom.locked ? 'Zoom entsperren' : 'Zoom fixieren', this.zoom.locked ? 'lock' : 'unlock', () => this.zoom.setLocked(!this.zoom.locked), {pressed: this.zoom.locked}),
+            action('zoom', `Zoom: ${this.zoom.modeLabel}${this.zoom.locked ? ' (fixiert)' : ''}`, this.zoom.locked ? 'lock' : 'zoom', () => { this.input.finish(); this.zoomMenu(); }),
             action('share', 'Notizbuch teilen', 'link', () => this.openSharing(), { pressed: this.sharing, disabled: disabled || !this.persistent }),
             action('qr', 'QR-Code für Studierende zeigen', 'qr', () => this.showQr(), { disabled: !this.sharingState.viewerUrl }),
             action('fullscreen', 'Vollbild', 'fullscreen', () => {void toggleFullscreen().catch(report);}, { disabled: !this.persistent }),
@@ -1399,7 +1406,7 @@ class Editor {
         const panel = element('tools-panel');
         panel.replaceChildren();
         const labels: Record<string, string> = {share: 'Teilen', qr: 'QR-Code', fullscreen: 'Vollbild', export: 'PDF exportieren',
-            zoom: 'Ansicht', 'zoom-lock': this.zoom.locked ? 'Zoom entsperren' : 'Zoom fixieren', settings: 'Einstellungen …'};
+            zoom: `${this.zoom.modeLabel}${this.zoom.locked ? ' · fixiert' : ''}`, settings: 'Einstellungen …'};
         for (const action of actions) {
             const node = button(action.label, action.icon, () => {
                 this.input.finish(); panel.hidden = true; action.run(); this.updateToolbar();
@@ -1735,10 +1742,9 @@ class Editor {
         penPresetsForm(dialog, this.pen, next => this.savePenPresets(next));
         dialog.showModal();
     }
-    private zoomOptions(): void {
-        const dialog = this.dialog('Ansicht'), controls = zoomControls(this.zoom);
-        controls.querySelector('select')!.id = 'zoom';
-        dialog.append(controls); dialog.showModal();
+    private zoomMenu(): void {
+        const anchor = document.querySelector<HTMLElement>('#tools-panel [data-action=zoom]') ?? element('toolbar');
+        openZoomMenu(this.zoom, anchor, {shortcuts: true});
     }
     private pagePicker(pages: NotePage[], index: number): void {
         const dialog = this.dialog('Seiten'), label = document.createElement('label');

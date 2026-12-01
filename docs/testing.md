@@ -142,7 +142,8 @@ Button names are quoted as they appear in the German UI.
 - **Laser pointer (L).** It shows a dot with a short trail and fades out. It
   creates no stroke and no undo entry, is gone after reload, and readers on the
   same page see it.
-- **Fit to slide.** "Ganze Folie zeigen" fits 4:3 and 16:9 slides on a projector.
+- **Whole page.** "Ganze Seite" fits 4:3 and 16:9 slides on a projector; with
+  annotations below the slide, or on a blank page, it shows all of them.
 - **Writing bar.** Dragged to the left or right edge, the floating writing bar
   turns vertical. Dragged to the top or bottom edge, it turns horizontal again.
   The drawer stays usable in both orientations.
