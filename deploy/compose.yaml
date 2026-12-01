@@ -10,6 +10,10 @@ services:
       LIVEMITSCHRIFT_PRIVACY_URL: ${PRIVACY_URL:-}
       LIVEMITSCHRIFT_SOURCE_URL: ${SOURCE_URL:-}
       LIVEMITSCHRIFT_LOG_LEVEL: ${LOG_LEVEL:-warning}
+      # Room for a large lecture behind a campus NAT: one client address may hold
+      # LIVEMITSCHRIFT_CLIENT_SHARE_PERCENT (75 %) of the readers, i.e. 150 of 200.
+      LIVEMITSCHRIFT_MAX_READERS: ${MAX_READERS:-200}
+      LIVEMITSCHRIFT_MAX_CONNECTIONS: ${MAX_CONNECTIONS:-240}
       # Optional privacy notice: put an HTML fragment at ./config/datenschutz.html.
       LIVEMITSCHRIFT_PRIVACY_FILE: /config/datenschutz.html
     secrets:

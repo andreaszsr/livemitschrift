@@ -1,6 +1,6 @@
 import { MAX_BATCH_POINTS, MAX_SYNC_PAGE_BYTES, notebookPages, notebookStructure, syncFrames } from '@livemitschrift/core';
 import type { Notebook, NotebookEvent, NotebookSnapshot, PageEdit, Point } from '@livemitschrift/core';
-import { accessError, publisherKey, publisherServer } from './publisher-access.js';
+import { accessError, publisherKey, publisherServer, uploadError } from './publisher-access.js';
 import type { SharingState } from './sharing-state.js';
 
 class SyncProtocolError extends Error {}
@@ -144,7 +144,7 @@ export class DeltaPublisher {
         try {
             const response = await fetch(new URL(`/api/sync/${kind}/${asset}`, this.base!), {method: 'POST', redirect: 'error', headers: {Authorization: `Bearer ${this.secret}`, 'Content-Type': kind === 'pdf' ? 'application/pdf' : 'application/octet-stream', 'X-LiveMitschrift-Publisher-Key': this.key}, body: bytes.slice().buffer as ArrayBuffer, signal: controller.signal});
             if (response.status === 404 && kind === 'image') throw new SyncProtocolError('Der Server unterstützt noch keine Bilder; bitte den Server auf Version 0.3 aktualisieren.');
-            if ([400, 401, 403, 410, 413].includes(response.status)) throw new SyncProtocolError(`${label}-Übertragung abgelehnt (${response.status}); bitte Zugangsschlüssel und ${label} prüfen.`);
+            if ([400, 401, 403, 410, 413].includes(response.status)) throw new SyncProtocolError(uploadError(response.status, label));
             if (!response.ok) throw new Error(`${label}-Übertragung fehlgeschlagen (${response.status}).`);
             this.assets.add(asset);
         } finally {window.clearTimeout(timeout);}

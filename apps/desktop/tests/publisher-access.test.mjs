@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publisherServer } from '../.test-build/publisher-access.js';
+import { publisherServer, uploadError } from '../.test-build/publisher-access.js';
 import { DeltaPublisher } from '../.test-build/delta-publisher.js';
 
 const KEY='d'.repeat(64), SECRET='7'.repeat(64), HEAD='a'.repeat(64);
@@ -78,4 +78,9 @@ test('server withdrawal uses the read identity, the personal key and explains re
     respond(403); await assert.rejects(withdrawFromServer('https://notes.example.org', KEY, SECRET), /anderen Person/);
     respond(500); await assert.rejects(withdrawFromServer('https://notes.example.org', KEY, SECRET), /500/);
     await assert.rejects(withdrawFromServer('http://notes.example.org', KEY, SECRET), /HTTPS/);
+});
+
+test('a refused upload names the storage quota only when it may be the reason', () => {
+    assert.match(uploadError(413, 'PDF'), /Speicherplatz/);
+    assert.match(uploadError(403, 'Bild'), /Bild-Übertragung abgelehnt \(403\)/);
 });

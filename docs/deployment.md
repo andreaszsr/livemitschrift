@@ -90,11 +90,14 @@ sudo docker compose exec backend python -m app.users key-create mustermann --lab
 ```
 
 The key is printed once; hand it over privately. Further commands: `list`,
-`keys <user>`, `key-revoke <user> <id>`, `disable`/`enable <user>`, `notebooks`
-and `transfer <notebook-id-prefix> <user>`. A notebook belongs to whoever
+`keys <user>`, `key-revoke <user> <id>`, `disable`/`enable <user>`, `notebooks`,
+`transfer <notebook-id-prefix> <user>`, `uploads` (files without a published
+notebook) and `remove-uploads <id>`. A notebook belongs to whoever
 publishes it first (existing notebooks are claimed by their next publisher);
 others cannot publish into it. Each account may own
-`LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER` notebooks (default 20).
+`LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER` notebooks (default 20) and store
+`LIVEMITSCHRIFT_MAX_BYTES_PER_USER` bytes of PDFs and images (default 1 GiB),
+counted from the first upload; administrators are exempt. `list` shows the usage.
 The database schema is upgraded in place (version 2) on first start; take a
 backup before updating.
 
@@ -217,21 +220,31 @@ Restart closes existing publisher sessions; notebook reader links are unchanged.
 ## Limits and monitoring
 
 Defaults: 96 readers, 128 total WebSockets, 32 active HTTP handlers, two PDF
-extractions, two concurrent page exports (10 s queue, then HTTP 503 with
-`Retry-After`), 128 notebooks and a 4 GiB SQLite limit. PDFs may be up to 50 MB;
-each notebook holds at most 128 PDFs and 500 MB of PDF data, plus up to 500 MB of
+extractions (child processes limited to 512 MB, 15 s CPU and 30 s in total), 256 MB
+of PDF pages and images being sent, two concurrent page exports (10 s queue, then HTTP 503
+with `Retry-After`), 128 notebooks and a 4 GiB SQLite limit. PDFs may be up to 50 MB,
+and so may a single extracted page (readers of a page that cannot be extracted see
+the ink without the slide); each notebook holds at most 128 PDFs and 500 MB of PDF data, plus up to 500 MB of
 cached single-page extracts. Page images may be up to 10 MB and 4096 px per side;
 each notebook holds at most 2000 images and 500 MB of image data, and a page at
 most 50 images. Per-client queues and request rates are bounded;
 slow readers and readers over their request budget reconnect (close code 1013).
-Students behind one campus NAT share the per-IP limits; run the 50-reader test
+Connections without progress for 30-60 s are aborted.
+One client address
+(IPv4, or IPv6 /64) may hold at most `LIVEMITSCHRIFT_CLIENT_SHARE_PERCENT` (default 75)
+of the readers, WebSockets and active responses, so it cannot shut out all others;
+lower it where clients have their own addresses. Students behind one campus NAT share the per-IP limits,
+so `deploy/compose.yaml` raises the readers to 200 and the WebSockets to 240
+(`MAX_READERS`, `MAX_CONNECTIONS` in `.env`): one address may then hold 150 readers,
+measured locally at about 80 MB backend memory. Run the 50-reader test
 from a single public IP. The shared encoded-page cache targets
 16 MB, retaining at most one oversized page (page limit 64 MB). Limits are
 application bounds, not a guarantee against denial of service.
 
 Override `LIVEMITSCHRIFT_MAX_CONNECTIONS`, `LIVEMITSCHRIFT_MAX_READERS`,
 `LIVEMITSCHRIFT_MAX_HTTP`, `LIVEMITSCHRIFT_MAX_DATABASE_BYTES` or
-`LIVEMITSCHRIFT_MAX_NOTEBOOKS` in a Compose override when necessary. Keep enough
+`LIVEMITSCHRIFT_MAX_NOTEBOOKS` in a Compose override when necessary. The transport
+limit follows from them (WebSockets plus HTTP handlers). Keep enough
 memory for decoded ink, transient transfers, PDF extraction and SQLite. Monitor
 `docker stats`, free disk space, backup success and health. The default container
 memory caps are 1 GB backend (large PDFs are parsed in memory) and 128 MB proxy. A 2 GB VPS also needs OS/Docker
