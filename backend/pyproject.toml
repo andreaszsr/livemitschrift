@@ -13,7 +13,7 @@ dependencies = [
     "uvicorn==0.54.0",
     "websockets==17.4",
     "python-dotenv==1.2.4",
-    "pypdf==7.1.1",
+    "pypdf==7.2.0",
 ]
 
 [project.urls]
@@ -22,7 +22,7 @@ Source = "https://github.com/andreaszsr/livemitschrift"
 Issues = "https://github.com/andreaszsr/livemitschrift/issues"
 
 [project.optional-dependencies]
-test = ["pytest==9.2.0", "httpx==0.28.1"]
+test = ["pytest==9.2.0", "httpx==0.29.0"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
