@@ -1,6 +1,7 @@
 """Real sockets: readers that stop reading must not keep others from being served."""
 from contextlib import contextmanager
 import socket
+import sys
 import threading
 import time
 from urllib.request import urlopen
@@ -77,6 +78,9 @@ def test_connections_without_progress_are_aborted(tmp_path, monkeypatch, request
         assert aborted(client)
 
 
+# Telling a slow reader from a stalled one needs the kernel's send queue (TIOCOUTQ),
+# which only Linux reports for sockets; the server image and CI run on Linux.
+@pytest.mark.skipif(sys.platform != 'linux', reason='needs the kernel send queue of a socket (Linux)')
 def test_a_slow_but_steady_reader_gets_everything(tmp_path, monkeypatch):
     with serving(tmp_path, monkeypatch, .5) as port:
         client = slow_reader(port)
