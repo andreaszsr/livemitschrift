@@ -56,9 +56,10 @@ or browse on their own, and they need no account or app.
   the lecturer: readers and PDF exports never show it. A default per notebook
   (asked when creating one), changeable per topic and per page.
 - **Lecture navigation.** ←/→ and Page Up/Down change pages, so presenter remotes
-  and tablet ExpressKeys work. "Fit whole slide" zoom fits a slide to the screen.
-- **Writing bar.** The bar can be configured, floating or docked. A floating bar
-  turns vertical at the left or right window edge.
+  and tablet ExpressKeys work. "Ganze Seite" zoom fits the slide and all annotations to the screen.
+- **Writing bar.** The bar can be configured, floating or docked; a click on its
+  grip opens the bar menu (dock, float, reset, customize). A floating bar turns
+  vertical at the left or right window edge.
 - **Organizing.** Notebooks and topics can be renamed and deleted, also by
   right-click. Topics are reordered by dragging.
 - **Export and backup.** PDF export of a topic into a remembered folder per
@@ -157,14 +158,18 @@ Plain HTTP is accepted only on loopback. Remote servers require HTTPS.
 ## Using it
 
 - **Writing.** The writing bar has page navigation, undo/redo, pen, eraser,
-  highlighter, lasso, laser pointer, grid, text, shapes, snapping and your color
+  highlighter, lasso, laser pointer, grid, text, image insertion, shapes, snapping and your color
   and width favorites.
   Keyboard shortcuts: P pen, E eraser, H highlighter, S lasso, T text, L laser,
   F fullscreen.
-- **Notebooks.** The drawer button opens notebooks and topics. The app reopens
-  where you left off; notebooks and topics continue on the page viewed last.
-- **Lecture tools.** The panel button opens PDF import, image insertion, new
-  topic, zoom, sharing, QR code and export.
+- **Notebooks.** The drawer button opens notebooks and topics. New topics
+  (blank or from a PDF) are created at the bottom of the drawer. The app
+  reopens where you left off; notebooks and topics continue on the page viewed
+  last.
+- **Lecture tools.** The panel button opens zoom, sharing, QR
+  code and export. The zoom menu offers the whole page (slide, ink, images and
+  text boxes), the window width, steps and the zoom lock; shortcuts: ⌘9 whole
+  page, ⌘0 window width, ⌘+/⌘− steps.
 - **Settings.** "Einstellungen …" holds backups, notebook management, colors and
   widths, the toolbar layout and a pen test.
 - **Help.** Hover over any control for a short explanation.

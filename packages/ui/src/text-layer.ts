@@ -41,17 +41,24 @@ export class TextLayer {
         paper.append(this.layer, this.frame);
     }
 
-    /** Show these boxes; unchanged boxes keep their elements (the reader re-renders on every event). */
+    /**
+     * Show these boxes; unchanged boxes keep their elements. The reader renders
+     * again after every live edit, so an unchanged layer is not touched at all:
+     * detaching a link between press and release would swallow the click.
+     */
     render(boxes: readonly PageText[], hidden: string | null = null): void {
         const previous = new Map(this.elements);
         this.elements.clear();
-        this.layer.replaceChildren(...boxes.filter(box => box.id !== hidden).map(box => {
+        const elements = boxes.filter(box => box.id !== hidden).map(box => {
             const signature = JSON.stringify(box), old = previous.get(box.id);
             const element = old?.dataset.signature === signature ? old : this.box(box);
             element.dataset.signature = signature;
             this.elements.set(box.id, element);
             return element;
-        }));
+        });
+        const current = this.layer.children;
+        if (elements.length !== current.length || elements.some((element, index) => current[index] !== element))
+            this.layer.replaceChildren(...elements);
     }
 
     /** Show a moved or resized box before the edit is committed. */

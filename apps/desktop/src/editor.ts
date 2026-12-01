@@ -1,4 +1,4 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, notebookPdfPlacement, PAGE_SIZE, PenInput, ViewportInkRenderer } from '@livemitschrift/core';
+import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, ViewportInkRenderer } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
 import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
@@ -9,7 +9,7 @@ import { TextEditor } from './text-editor.js';
 import sansFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftSans.ttf?url';
 import monoFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftMono.ttf?url';
 import { loadPdfDocument, NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { button, escapeHtml, icon, ImageLayer, TextLayer, Toolbar, toolbarPreferences, ViewportZoom, zoomControls } from '@livemitschrift/ui';
+import { button, escapeHtml, icon, ImageLayer, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
 import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
 import { closeApp, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
@@ -157,7 +157,7 @@ class Editor {
             native: nativeInputAvailable(), enabled: () => this.ready && !this.busy && !this.closing,
             beforeChange: () => this.input?.finish(),
             changed: () => {this.preference('zoom-editor', JSON.stringify(this.zoom.preferences)); this.renderer.redraw(); this.viewChanged(this.renderer.visibleY); this.updateToolbar();},
-            slideHeight: () => this.current.background ? notebookPdfPlacement(this.current.background).height : null,
+            contentHeight: () => pageContentHeight(this.current),
         });
         this.laser = new LaserPointer(this.paper, this.pageSize);
         this.selectionOverlay = new SelectionOverlay(this.paper, this.pageSize);
@@ -600,12 +600,14 @@ class Editor {
                 this.library = await loadLibrary(); await this.selectNotebook(id);
             });
         });
+        // The drawer is opened and closed from several places; keep the floating bar beside it.
+        new MutationObserver(() => this.positionPanels()).observe(element('drawer'), {attributes: true, attributeFilter: ['hidden']});
         element<HTMLInputElement>('pdf-file').addEventListener('change', event => { const field = event.currentTarget as HTMLInputElement, file = field.files?.[0]; field.value = ''; if (file)
             this.run(() => this.importPdf(file)); });
         element<HTMLInputElement>('image-file').addEventListener('change', event => { const field = event.currentTarget as HTMLInputElement, file = field.files?.[0]; field.value = ''; if (file)
             this.insertImage(file); });
         document.addEventListener('paste', event => {
-            if ((event.target as Element | null)?.closest?.('input,select,textarea,dialog')) return;
+            if (event.target instanceof Element && event.target.closest('input,select,textarea,dialog')) return;
             window.clearTimeout(this.pasteFallback); this.pasteFallback = undefined;
             const file = imageFile(event.clipboardData), text = event.clipboardData?.getData('text/plain') ?? '';
             const internal = (this.clipboard || this.imageClipboard || this.textClipboard) && this.clipboardMarker !== '' && text === this.clipboardMarker;
@@ -670,7 +672,7 @@ class Editor {
             void openLiveViewer((event.currentTarget as HTMLAnchorElement).href).catch(report);
         } });
         window.addEventListener('keydown', event => {
-            if ((event.target as Element).closest('input,select,textarea,dialog'))
+            if (event.target instanceof Element && event.target.closest('input,select,textarea,dialog'))
                 return;
             if (event.key === 'Escape' && (!element('tools-panel').hidden || !element('drawer').hidden)) {
                 const tools = !element('tools-panel').hidden;
@@ -684,6 +686,15 @@ class Editor {
                 this.undoRedo(event.shiftKey);
             }
             const clip = (event.metaKey || event.ctrlKey) && !event.altKey ? event.key.toLowerCase() : '';
+            // Zoom shortcuts as in browsers and PDF viewers; a locked zoom ignores them.
+            if (['+', '=', '-', '0', '9'].includes(clip)) {
+                event.preventDefault();
+                this.input.finish();
+                if (clip === '0') this.zoom.set('fit');
+                else if (clip === '9') this.zoom.fitPage();
+                else this.zoom.step(clip === '-' ? -1 : 1);
+                return;
+            }
             if ((clip === 'c' || clip === 'x') && this.selection.length) { event.preventDefault(); this.copySelection(clip === 'x'); return; }
             if ((clip === 'c' || clip === 'x') && this.selectedImage) { event.preventDefault(); this.copyImage(clip === 'x'); return; }
             if ((clip === 'c' || clip === 'x') && this.selectedText) { event.preventDefault(); this.copyText(clip === 'x'); return; }
@@ -738,7 +749,7 @@ class Editor {
             // Actions that joined the writing bar later appear once on existing layouts.
             if (toolbarPreference && typeof toolbarPreference === 'object' && Array.isArray((toolbarPreference as {pinned?: unknown}).pinned)) {
                 const pinned = (toolbarPreference as {pinned: unknown[]}).pinned;
-                for (const [flag, ids] of [['toolbar-grid-added', ['grid']], ['toolbar-shapes-added', ['shape', 'snap']], ['toolbar-text-added', ['text']]] as const) {
+                for (const [flag, ids] of [['toolbar-grid-added', ['grid']], ['toolbar-shapes-added', ['shape', 'snap']], ['toolbar-text-added', ['text']], ['toolbar-image-added', ['image']]] as const) {
                     if (this.library.preferences[flag] === 'true') continue;
                     for (const id of ids) if (!pinned.includes(id)) {
                         const previous = writingActionIds(this.pen)[writingActionIds(this.pen).indexOf(id) - 1]!;
@@ -750,6 +761,7 @@ class Editor {
             this.preference('toolbar-grid-added', 'true');
             this.preference('toolbar-shapes-added', 'true');
             this.preference('toolbar-text-added', 'true');
+            this.preference('toolbar-image-added', 'true');
             const storedShape = this.library.preferences['shape-kind'];
             if (SHAPE_KINDS.includes(storedShape as ShapeKind)) this.shapeKind = storedShape as ShapeKind;
             this.snap = this.library.preferences.snap === 'true';
@@ -1235,10 +1247,8 @@ class Editor {
         tools.disabled = disabled;
         tools.setAttribute('aria-controls', 'tools-panel');
         tools.setAttribute('aria-expanded', String(!element('tools-panel').hidden));
-        const topic = this.notebook.topics.find(topic => topic.pages.some(page => page.id === this.current.id)), context = document.createElement('span');
-        context.className = 'toolbar-context';
-        context.textContent = topic?.title ?? 'Mitschrift';
-        context.title = `${this.notebook.title} / ${context.textContent}`;
+        // The topic is shown in the drawer and the page counter's tooltip, not as bar text.
+        const topic = this.notebook.topics.find(topic => topic.pages.some(page => page.id === this.current.id));
         const navigation = document.createElement('div');
         navigation.className = 'page-navigation';
         const pages = topic?.pages ?? [this.current], index = pages.findIndex(page => page.id === this.current.id);
@@ -1248,8 +1258,8 @@ class Editor {
         count.type = 'button';
         count.className = 'page-count';
         count.textContent = `${index + 1} / ${pages.length}`;
-        count.title = 'Seitenübersicht öffnen: Vorschau auswählen oder eine Seitennummer eingeben. Blättern auch mit ←/→ oder Bild auf/ab (Presenter).';
-        count.setAttribute('aria-label', 'Seitenzahl und Miniaturen');
+        count.title = `${this.notebook.title} / ${topic?.title ?? 'Mitschrift'}. Seitenübersicht öffnen: Vorschau auswählen oder eine Seitennummer eingeben. Blättern auch mit ←/→ oder Bild auf/ab (Presenter).`;
+        count.setAttribute('aria-label', `Seite ${index + 1} von ${pages.length} in „${topic?.title ?? 'Mitschrift'}“, Miniaturen öffnen`);
         count.disabled = disabled;
         count.addEventListener('click', () => { this.input.finish(); this.pagePicker(pages, index); });
         const next = button('Nächste Seite', 'right', () => this.run(() => this.selectPage(pages[index + 1]!.id)));
@@ -1263,10 +1273,16 @@ class Editor {
         indicator.setAttribute('aria-label', indicator.title);
         const connectionLabels = {off:'Nur lokal',connecting:'Verbinde …',live:'Live verbunden',reconnecting:'Verbindung unterbrochen · Verbinde erneut …',error:'Synchronisation benötigt Aufmerksamkeit'};
         const connectionLabel = this.sharingState.detail ?? connectionLabels[this.sharingState.phase];
-        const connection = button('Serververbindung und Teilen', 'link', () => this.openSharing(), `${connectionLabel} · Klicken öffnet die Verbindungseinstellungen.`);
+        const connection = button('Serververbindung und Teilen', 'cloud', () => this.openSharing(), `${connectionLabel} · Klicken öffnet die Verbindungseinstellungen.`);
         connection.dataset.connection = this.sharingState.phase;
         connection.className = 'connection-indicator';
         connection.setAttribute('aria-label', `Serververbindung: ${connectionLabel}`);
+        // A short word next to the dot, so the state does not rely on colour alone.
+        const connectionWords = {off:'Lokal',connecting:'Verbinde …',live:'Live',reconnecting:'Unterbrochen',error:'Fehler'};
+        const word = document.createElement('span');
+        word.className = 'button-label connection-word';
+        word.textContent = connectionWords[this.sharingState.phase];
+        connection.append(word);
         connection.disabled = disabled || !this.persistent;
         const descriptions: Record<string, string> = {
             undo: 'Letzte Änderung auf dieser Seite rückgängig machen (⌘/Strg+Z).',
@@ -1280,20 +1296,16 @@ class Editor {
             settings: 'Selten benötigte Funktionen: Sicherungen, Verwaltung, Farben, Leiste und Stifttest.',
             eraser: 'Berührte handschriftliche Striche vollständig entfernen. Der PDF-Hintergrund bleibt erhalten (Taste E).',
             image: 'Ein Bild (PNG, JPEG, auch Screenshots) auf die aktuelle Seite setzen. Alternativ mit ⌘V einfügen oder aus dem Finder auf die Seite ziehen. Mit dem Lasso antippen zum Verschieben, Skalieren an den Ecken, ⌫ zum Löschen.',
-            import: 'Ein mehrseitiges PDF als neues Thema einfügen. Jede PDF-Seite erhält eine eigene beschreibbare Seite.',
-            blank: 'Ein neues Thema mit einer leeren Schreibseite im aktuellen Notizbuch anlegen.',
             'blank-page': 'Direkt nach der aktuellen Seite eine leere Schreibseite einfügen.',
-            zoom: 'Vergrößerung, Anpassung an die Fensterbreite und Zoom-Sperre einstellen.',
+            zoom: 'Zoom: ganze Seite (⌘9), Fensterbreite (⌘0), Stufen (⌘+ und ⌘−) und Zoom fixieren.',
             text: 'Textfeld: auf die Seite tippen und schreiben, ein Textfeld antippen zum Bearbeiten. Links mit https:// werden für Studierende anklickbar (Taste T).',
             shape: `${SHAPE_LABELS[this.shapeKind]} zeichnen: ${SHAPE_HINTS[this.shapeKind]} Erneut tippen, um Rechteck, Kreis, Koordinatensystem oder Achsenkreuz zu wählen.`,
             snap: 'Ecken, Mittelpunkte, Achsen und die Enden gerader Linien auf Rasterpunkte setzen. Ohne Raster auf der Seite gilt ein 5-mm-Raster.',
             grid: 'Karo-, Linien- oder Punktraster für Notizbuch, Thema oder Seite einstellen. Nur für Sie sichtbar, nicht für Studierende und nicht im PDF-Export.',
-            'zoom-lock': this.zoom.locked ? 'Änderungen der Vergrößerung wieder erlauben.' : 'Aktuelle Vergrößerung sperren, damit Zwei-Finger-Gesten sie nicht versehentlich ändern.',
             share: 'Serververbindung einrichten und das gesamte Notizbuch über einen schreibgeschützten Browserlink teilen.',
             export: 'Das aktuelle Thema mit PDF-Hintergründen und Handschrift als PDF speichern.',
             backup: 'Das gesamte Notizbuch mit allen Themen, Seiten und PDFs als portable Sicherung speichern.',
             'restore-backup': 'Eine Sicherung als zusätzliches Notizbuch öffnen. Vorhandene Notizbücher bleiben erhalten.',
-            placement: this.toolbar.preferences.floating ? 'Schreibleiste fest am oberen Fensterrand andocken.' : 'Schreibleiste lösen und am Griff frei auf der Schreibfläche platzieren.',
             diagnostics: 'Stiftgerät, Druck, Tasten und Eingabefrequenz prüfen.',
             manage: 'Notizbücher und Themen umbenennen oder ihre Reihenfolge ändern.',
             'pen-presets': 'Eigene Farben und Strichdicken hinzufügen, verändern oder aus den Favoriten entfernen.',
@@ -1301,7 +1313,7 @@ class Editor {
         };
         const action = (id: string, label: string, name: string, run: () => void, extra: Partial<ToolbarAction> = {}): ToolbarAction => ({ id, label, description: descriptions[id], icon: name, run, disabled, ...extra });
         const marking = this.drawingTool === 'highlighter';
-        this.toolbar.update([drawer, tools, context, navigation, indicator, connection], [
+        this.toolbar.update([drawer, tools, navigation, indicator, connection], [
             action('undo', 'Rückgängig', 'undo', () => this.undoRedo(false), {disabled: disabled || !this.history().canUndo}),
             action('redo', 'Wiederholen', 'redo', () => this.undoRedo(true), {disabled: disabled || !this.history().canRedo}),
             action('pen', 'Stift', 'pen', () => this.selectTool('pen'), {pressed: this.drawingTool === 'pen'}),
@@ -1312,6 +1324,7 @@ class Editor {
             this.blankPageAction(action),
             action('grid', 'Raster', 'grid', () => this.gridDialog()),
             action('text', 'Text', 'text', () => this.selectTool('text'), {pressed: this.drawingTool === 'text'}),
+            action('image', 'Bild einfügen', 'image', () => element<HTMLInputElement>('image-file').click(), { disabled: disabled || !this.persistent }),
             action('shape', `Form: ${SHAPE_LABELS[this.shapeKind]}`, `shape-${this.shapeKind}`, () => { if (this.tool === 'shape') this.shapeMenu(); else this.selectTool('shape'); }, {pressed: this.drawingTool === 'shape'}),
             action('snap', 'Am Raster einrasten', 'snap', () => this.toggleSnap(), {pressed: this.snap}),
             // While marking, the shared width/color slots show the marker presets.
@@ -1327,20 +1340,14 @@ class Editor {
         const settings = [
             action('backup', 'Notizbuch sichern', 'backup', () => this.run(async()=>{await this.requireSaved();await backupNotebook(this.notebook.id);}), {disabled:disabled||!this.persistent}),
             action('restore-backup', 'Sicherung als neues Notizbuch öffnen', 'restore', () => element<HTMLInputElement>('backup-file').click(), {disabled:disabled||!this.persistent}),
-            action('manage', 'Notizbücher und Themen verwalten', 'settings', () => this.manage()),
+            action('manage', 'Notizbücher und Themen verwalten', 'list-edit', () => this.manage()),
             action('pen-presets', 'Farben und Strichdicken konfigurieren', 'pen', () => this.penOptions()),
-            action('customize', 'Schreibleiste anpassen', 'settings', () => this.toolbar.openCustomizer()),
-            action('placement', this.toolbar.preferences.floating ? 'Leiste oben andocken' : 'Leiste frei platzieren', this.toolbar.preferences.floating ? 'pin' : 'move', () => this.toolbar.toggleDock()),
+            action('customize', 'Schreibleiste anpassen', 'toolbar', () => this.toolbar.openCustomizer()),
             action('diagnostics', 'Stifteingabe prüfen', 'diagnostic', () => { this.input.finish(); this.diagnostics.refresh(); element<HTMLDialogElement>('diagnostics-dialog').showModal(); this.paintObservation(); }),
         ];
         // The panel keeps lecture actions; rarely used administration opens a dialog.
         this.renderTools([
-            action('import', 'PDF als Thema einfügen', 'pdf', () => element<HTMLInputElement>('pdf-file').click(), { disabled: disabled || !this.persistent }),
-            action('image', 'Bild einfügen', 'image', () => element<HTMLInputElement>('image-file').click(), { disabled: disabled || !this.persistent }),
-            action('blank', 'Leeres Thema', 'blank', () => this.askTitle('Leeres Thema', 'Neues Thema', name => this.run(async () => { if (!await this.queue.flush())
-                throw new Error('Bitte zuerst speichern.'); const id = await createTopic(this.notebook.id, name, []); this.loaded = await loadNotebook(this.notebook.id); this.display(this.notebook.topics.find(topic => topic.id === id)!.pages[0]!); this.publisher?.refresh(); })), { disabled: disabled || !this.persistent }),
-            action('zoom', `Zoom und Ansicht · ${this.zoom.label}`, 'zoom', () => { this.input.finish(); this.zoomOptions(); }),
-            action('zoom-lock', this.zoom.locked ? 'Zoom entsperren' : 'Zoom fixieren', this.zoom.locked ? 'lock' : 'unlock', () => this.zoom.setLocked(!this.zoom.locked), {pressed: this.zoom.locked}),
+            action('zoom', `Zoom: ${this.zoom.modeLabel}${this.zoom.locked ? ' (fixiert)' : ''}`, this.zoom.locked ? 'lock' : 'zoom', () => { this.input.finish(); this.zoomMenu(); }),
             action('share', 'Notizbuch teilen', 'link', () => this.openSharing(), { pressed: this.sharing, disabled: disabled || !this.persistent }),
             action('qr', 'QR-Code für Studierende zeigen', 'qr', () => this.showQr(), { disabled: !this.sharingState.viewerUrl }),
             action('fullscreen', 'Vollbild', 'fullscreen', () => {void toggleFullscreen().catch(report);}, { disabled: !this.persistent }),
@@ -1348,8 +1355,12 @@ class Editor {
             action('settings', 'Verwaltung und Einstellungen', 'settings', () => this.settingsDialog(settings)),
         ]);
     }
+    private createBlankTopic(): void {
+        this.askTitle('Neues Thema', 'Neues Thema', name => this.run(async () => { if (!await this.queue.flush())
+            throw new Error('Bitte zuerst speichern.'); const id = await createTopic(this.notebook.id, name, []); this.loaded = await loadNotebook(this.notebook.id); this.display(this.notebook.topics.find(topic => topic.id === id)!.pages[0]!); this.publisher?.refresh(); }));
+    }
     private blankPageAction(action: (id: string, label: string, name: string, run: () => void, extra?: Partial<ToolbarAction>) => ToolbarAction): ToolbarAction {
-        return action('blank-page', 'Leere Seite danach einfügen', 'plus', () => this.run(async () => { if (!await this.queue.flush())
+        return action('blank-page', 'Leere Seite danach einfügen', 'page-plus', () => this.run(async () => { if (!await this.queue.flush())
             throw new Error('Bitte zuerst speichern.'); const id = await insertBlankPage(this.current.id); this.loaded = await loadNotebook(this.notebook.id); this.display(findPage(this.notebook, id)); this.publisher?.refresh(); }), { disabled: !this.ready || this.busy || this.closing || !this.persistent });
     }
     private settingsDialog(actions: ToolbarAction[]): void {
@@ -1399,7 +1410,7 @@ class Editor {
         const panel = element('tools-panel');
         panel.replaceChildren();
         const labels: Record<string, string> = {share: 'Teilen', qr: 'QR-Code', fullscreen: 'Vollbild', export: 'PDF exportieren',
-            zoom: 'Ansicht', 'zoom-lock': this.zoom.locked ? 'Zoom entsperren' : 'Zoom fixieren', settings: 'Einstellungen …'};
+            zoom: `${this.zoom.modeLabel}${this.zoom.locked ? ' · fixiert' : ''}`, settings: 'Einstellungen …'};
         for (const action of actions) {
             const node = button(action.label, action.icon, () => {
                 this.input.finish(); panel.hidden = true; action.run(); this.updateToolbar();
@@ -1407,7 +1418,8 @@ class Editor {
             node.dataset.action = action.id;
             node.disabled = action.disabled ?? false;
             if (action.pressed !== undefined) node.setAttribute('aria-pressed', String(action.pressed));
-            if (labels[action.id]) node.append(document.createTextNode(labels[action.id]!));
+            // Every panel button carries visible text: a short label, otherwise its name.
+            node.append(document.createTextNode(labels[action.id] ?? action.label));
             panel.append(node);
         }
         panel.append(button('Werkzeugleiste schließen', 'close', () => this.togglePanel('tools-panel')));
@@ -1420,6 +1432,13 @@ class Editor {
         // Only move a floating bar that would cover the compact panel. Closing
         // the panel restores its saved position; the paper never moves.
         this.toolbar.setFloatingTopInset(panel.hidden ? 0 : panel.offsetHeight);
+        // The open drawer must not lie under a floating bar: a vertical bar moves
+        // beside it, the drawer starts below a horizontal bar that covers its top
+        // (a bar placed lower down stays where the lecturer put it).
+        const drawer = element('drawer'), {floating, vertical} = this.toolbar.preferences, open = floating && !drawer.hidden;
+        this.toolbar.setFloatingLeftInset(open && vertical ? drawer.offsetWidth : 0);
+        const bar = element('toolbar').getBoundingClientRect();
+        document.body.style.setProperty('--drawer-bar-inset', `${open && !vertical && bar.left < drawer.offsetWidth && bar.top < window.innerHeight / 3 ? bar.bottom + 6 : 0}px`);
     }
     private chooseMarker(color: string, width: number): void {
         this.input.finish(); this.clearSelection(); this.pen.markerColor = color; this.pen.markerWidth = width; this.tool = 'highlighter';
@@ -1462,9 +1481,13 @@ class Editor {
         select.addEventListener('contextmenu', event => this.notebookMenu(event, this.notebook.id));
         header.addEventListener('contextmenu', event => this.notebookMenu(event, this.notebook.id));
         drawer.append(select);
-        const create = button('Neues Notizbuch', 'plus', () => this.createNotebookDialog());
+        // Labelled like the topic creation at the bottom of the drawer.
+        const create = button('Neues Notizbuch', 'notebook-plus', () => this.createNotebookDialog(), 'Ein neues Notizbuch anlegen, zum Beispiel für eine weitere Veranstaltung.');
+        create.append(document.createTextNode('Neues Notizbuch'));
         create.disabled = !this.persistent || this.busy;
-        const manage=button('Notizbücher und Themen verwalten','settings',()=>this.manage());manage.disabled=!this.persistent||this.busy;
+        const manage = button('Notizbücher und Themen verwalten', 'list-edit', () => this.manage(), 'Notizbücher und Themen umbenennen, sortieren oder löschen.');
+        manage.append(document.createTextNode('Verwalten'));
+        manage.disabled = !this.persistent || this.busy;
         const operations=document.createElement('div');operations.className='drawer-operations';operations.append(create,manage);
         drawer.append(operations);
         const label = document.createElement('div');
@@ -1511,6 +1534,18 @@ class Editor {
             node.addEventListener('click', () => { if (suppressClick) { suppressClick = false; return; } drawer.hidden = true; this.run(() => this.selectPage(resumePage(topic.pages, parseLastPages(this.library.preferences[LAST_PAGES_KEY]).topics[topic.id])!.id)); });
             drawer.append(node);
         }
+        // New topics are created where topics are listed.
+        const blank = button('Neues Thema', 'blank', () => { drawer.hidden = true; this.createBlankTopic(); }, 'Ein neues Thema mit einer leeren Schreibseite im aktuellen Notizbuch anlegen.');
+        const pdf = button('Thema aus PDF', 'pdf', () => { drawer.hidden = true; element<HTMLInputElement>('pdf-file').click(); }, 'Ein mehrseitiges PDF als neues Thema einfügen. Jede PDF-Seite erhält eine eigene beschreibbare Seite.');
+        const creation = document.createElement('div');
+        creation.className = 'drawer-operations drawer-create';
+        for (const [node, label, id] of [[blank, 'Neues Thema', 'blank'], [pdf, 'Thema aus PDF', 'import']] as const) {
+            node.append(document.createTextNode(label));
+            node.dataset.action = id;
+            node.disabled = !this.persistent || this.busy;
+        }
+        creation.append(blank, pdf);
+        drawer.append(creation);
     }
     // ---- Context menus and deletion ----------------------------------------
     /** A small menu at the pointer; closes on outside click, Escape, scroll or blur. */
@@ -1556,7 +1591,7 @@ class Editor {
         this.contextMenu(event, [
             {label: 'Umbenennen …', icon: 'pen', run: () => this.askTitle('Notizbuch umbenennen', book.title, name => this.run(async () => { await this.requireSaved(); await renameItem(book.id, book.id, name); await this.reloadMetadata(); }), 'Speichern')},
             {label: 'Neues Notizbuch …', icon: 'plus', run: () => this.createNotebookDialog()},
-            {label: 'Verwalten …', icon: 'settings', run: () => this.manage()},
+            {label: 'Verwalten …', icon: 'list-edit', run: () => this.manage()},
             {label: 'Löschen …', icon: 'trash', danger: true, disabled: this.library.notebooks.length <= 1, run: () => this.deleteNotebookFlow(book.id)},
         ]);
     }
@@ -1716,10 +1751,9 @@ class Editor {
         penPresetsForm(dialog, this.pen, next => this.savePenPresets(next));
         dialog.showModal();
     }
-    private zoomOptions(): void {
-        const dialog = this.dialog('Ansicht'), controls = zoomControls(this.zoom);
-        controls.querySelector('select')!.id = 'zoom';
-        dialog.append(controls); dialog.showModal();
+    private zoomMenu(): void {
+        const anchor = document.querySelector<HTMLElement>('#tools-panel [data-action=zoom]') ?? element('toolbar');
+        openZoomMenu(this.zoom, anchor, {shortcuts: true});
     }
     private pagePicker(pages: NotePage[], index: number): void {
         const dialog = this.dialog('Seiten'), label = document.createElement('label');
@@ -1843,8 +1877,13 @@ class Editor {
         }
     }
 }
-window.addEventListener('error', event => report(event.message));
-window.addEventListener('unhandledrejection', event => report(event.reason));
+// Unexpected errors: a short German message for the user, details in the console.
+function unexpected(detail: unknown): void {
+    console.error(detail);
+    report('Unerwarteter Fehler. Falls die App nicht mehr reagiert, bitte neu starten.');
+}
+window.addEventListener('error', event => unexpected(event.error ?? event.message));
+window.addEventListener('unhandledrejection', event => unexpected(event.reason));
 try {
     new Editor();
 }

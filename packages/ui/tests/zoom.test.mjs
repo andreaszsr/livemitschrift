@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ViewportZoom, zoomAnchor, zoomPreferences, addZoomLockAction} from '../dist/zoom.js';
+import {ViewportZoom, zoomAnchor, zoomPreferences, zoomStep} from '../dist/zoom.js';
 
-function setup(native = false, slideHeight = null) {
+function setup(native = false, contentHeight = null) {
   globalThis.window = new EventTarget(); globalThis.document = {querySelector: () => null};
   globalThis.getComputedStyle = () => ({paddingTop: '0px'});
   const frames = new Map(); let id = 0, changes = 0, gestures = 0, finishes = 0;
@@ -17,7 +17,7 @@ function setup(native = false, slideHeight = null) {
     return {width, left: Math.max(0, (viewport.clientWidth - width) / 2) - viewport.scrollLeft, top: 12 - viewport.scrollTop};
   }};
   const zoom = new ViewportZoom(paper, viewport, {width: 1200, height: 6000}, {
-    native, changed: () => changes++, beforeChange: () => finishes++, gesture: () => gestures++, slideHeight: () => slideHeight,
+    native, changed: () => changes++, beforeChange: () => finishes++, gesture: () => gestures++, contentHeight: () => contentHeight,
   });
   zoom.configure({value: '100'});
   const event = (target, type, data) => {const event = Object.assign(new Event(type, {cancelable: true}), data); target.dispatchEvent(event); return event;};
@@ -53,7 +53,7 @@ test('zoom lock suppresses gestures and explicit changes, and freezes fit across
 test('multiple gesture samples are accumulated into a single rendering frame and bounded', () => {
   const {zoom, magnify, frame, counts} = setup(true); magnify(.1); magnify(.1); frame();
   assert.ok(Math.abs(Number(zoom.value) - 121) < .0001); assert.equal(counts().changes, 1);
-  magnify(1000); frame(); assert.equal(zoom.value, '400'); magnify(-.99); frame(); assert.equal(zoom.value, '25');
+  magnify(1000); frame(); assert.equal(zoom.value, '400'); magnify(-.99); frame(); assert.equal(zoom.value, '10');
 });
 
 test('touch pinch scales the document without creating any drawing input', () => {
@@ -69,23 +69,49 @@ test('ordinary two-finger scrolling is left to the viewport and modal dialogs bl
   document.querySelector = () => ({}); wheel(-100); frame(); assert.equal(zoom.value, '100'); assert.equal(counts().changes, 0);
 });
 
-test('saved settings reject invalid geometry and toolbar migration preserves intentional menu actions', () => {
+test('saved settings reject invalid geometry', () => {
   assert.deepEqual(zoomPreferences({value: 'NaN', locked: true}), {value: 'fit', locked: true});
   assert.deepEqual(zoomPreferences({value: '125', locked: false}), {value: '125', locked: false});
-  const toolbar = {pinned: ['pen', 'zoom', 'share']};
-  assert.deepEqual(addZoomLockAction(toolbar, null).pinned, ['pen', 'zoom', 'zoom-lock', 'share']);
-  assert.deepEqual(toolbar.pinned, ['pen', 'zoom', 'share']);
-  assert.equal(addZoomLockAction(toolbar, {value: '125'}), toolbar);
 });
 
-test('fit uses the full window width and "whole slide" fits the slide height into the viewport', () => {
+test('zoom steps go to the next preset from any magnification and stop at the ends', () => {
+  assert.equal(zoomStep(100, 1), 125); assert.equal(zoomStep(100, -1), 75);
+  assert.equal(zoomStep(66.7, 1), 75); assert.equal(zoomStep(66.7, -1), 50);
+  assert.equal(zoomStep(100.3, 1), 125, 'half a percent counts as the preset itself');
+  assert.equal(zoomStep(400, 1), 400); assert.equal(zoomStep(25, -1), 25);
+  assert.equal(zoomStep(10, 1), 25); assert.equal(zoomStep(900, -1), 400);
+});
+
+test('the zoom button names the mode, steps keep the view centered and the lock blocks them', () => {
+  const {zoom, paper} = setup();
+  assert.equal(zoom.modeLabel, '100 %');
+  zoom.step(1); assert.equal(paper.style.width, '1500px'); assert.equal(zoom.modeLabel, '125 %');
+  zoom.set('fit'); assert.equal(zoom.modeLabel, 'Fensterbreite');
+  zoom.step(-1); assert.equal(zoom.value, '50', 'from the fitted 66.7 % one step down');
+  zoom.fitPage(); assert.equal(zoom.value, '66.7', 'an empty page fits the width once, as a fixed value');
+  zoom.set('100'); zoom.setLocked(true); zoom.step(1);
+  assert.equal(zoom.value, '100'); assert.equal(paper.style.width, '1200px');
+});
+
+test('fit uses the full window width and "whole page" sets one fixed magnification for the used page', () => {
+  let content = 900;
   const {zoom, viewport, paper} = setup(false, 900);
+  zoom.options.contentHeight = () => content;
   viewport.clientWidth = 1900; zoom.set('fit');
   assert.equal(paper.getBoundingClientRect().width, 1900);
-  zoom.set('page');
-  // Inner height 600 - 4 px maps to the 900-unit slide: width = 596 * 1200 / 900.
-  assert.ok(Math.abs(paper.getBoundingClientRect().width - 596 * 1200 / 900) < 1e-6);
-  viewport.clientWidth = 500; zoom.resize();
-  assert.equal(paper.getBoundingClientRect().width, 500);
+  viewport.scrollTop = 300; zoom.fitPage();
+  assert.equal(viewport.scrollTop, 0, 'the whole page is shown from its top');
+  // Inner height 600 - 4 px maps to the 900-unit used page: width = 596 * 1200 / 900.
+  assert.ok(Math.abs(paper.getBoundingClientRect().width - 596 * 1200 / 900) < 1);
+  assert.match(zoom.modeLabel, /^66 %$/);
+  content = 1800; zoom.resize();
+  assert.ok(Math.abs(paper.getBoundingClientRect().width - 596 * 1200 / 900) < 1, 'later content keeps the chosen magnification');
+  zoom.fitPage();
+  assert.ok(Math.abs(paper.getBoundingClientRect().width - 596 * 1200 / 1800) < 1, 'choosing it again fits again');
+  content = 5000; zoom.fitPage();
+  assert.ok(Math.abs(paper.getBoundingClientRect().width - 596 * 1200 / 5000) < 1, 'a long page may go below the smallest step (here 11.9 %)');
+  // A stored "page" mode (phones start with it) still follows the window.
+  content = 1800; zoom.set('page'); viewport.clientWidth = 300; zoom.resize();
+  assert.equal(paper.getBoundingClientRect().width, 300);
   assert.deepEqual(zoomPreferences({value: 'page', locked: false}), {value: 'page', locked: false});
 });

@@ -36,7 +36,6 @@ export const icons: Record<string, string> = {
     fullscreen: '<path d="M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5"/>',
     qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3Z M20 14v.01 M14 20h.01 M17 20h4v-3"/>',
     note: '<path d="M4 4h16v11l-5 5H4Z M15 20v-5h5 M8 9h8 M8 13h4"/>',
-    notes: '<path d="M8 3h12v14 M4 7h12v14H4Z M7 12h6 M7 16h4"/>',
     'shape-rectangle': '<path d="M4 6h16v12H4Z"/>',
     'shape-circle': '<circle cx="12" cy="12" r="8"/>',
     'shape-quadrant': '<path d="M5 20V4 M5 20h15 M5 4 3 7 M5 4l2 3 M20 20l-3-2 M20 20l-3 2 M9 19v2 M13 19v2 M4 16h2 M4 12h2"/>',
@@ -45,6 +44,15 @@ export const icons: Record<string, string> = {
     text: '<path d="M5 6V4h14v2 M12 4v16 M9 20h6"/>',
     image: '<path d="M4 5h16v14H4Z M4 16l5-5 4 4 3-3 4 4 M15.5 9.5h.01"/>',
     grid: '<path d="M4 4h16v16H4Z M4 9.3h16 M4 14.7h16 M9.3 4v16 M14.7 4v16"/>',
+    // One icon per meaning (UX review): a blank page after the current one, the server connection,
+    // notebook management, the toolbar layout and the list of reader notes.
+    'page-plus': '<path d="M13 21H6V3h8l4 4v6 M14 3v4h4 M18 16v6 M15 19h6"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.6 4.2 4.2 0 0 0 7 18Z"/>',
+    // Managing notebooks and topics: rename, sort, delete (a list being edited).
+    'list-edit': '<path d="M3 6h13 M3 11h9 M3 16h6 M13 20l.7-3.2 6.4-6.4a1.5 1.5 0 0 1 2.1 2.1l-6.4 6.4Z"/>',
+    'notebook-plus': '<path d="M14 21H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v8 M9 3v18 M19 15v6 M16 18h6"/>',
+    toolbar: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M7 12h.01 M12 12h.01 M17 12h.01"/>',
+    'note-list': '<path d="M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/>',
 };
 export function icon(name: string): string { return `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] ?? icons.more}</svg>`; }
@@ -93,6 +101,8 @@ export class Toolbar {
     private overflow: string[] = [];
     private floatingTopInset = 0;
     private displayedY = 0;
+    private displayedX = 0;
+    private floatingLeftInset = 0;
     private menu: HTMLDivElement;
     private customize: HTMLDialogElement;
     private drag: {
@@ -101,6 +111,8 @@ export class Toolbar {
         startX: number;
         startY: number;
     } | null = null;
+    /** The current grip press moved the bar, so its click must not open the menu. */
+    private dragged = false;
     readonly preferences: ToolbarPreferences;
     constructor(readonly host: HTMLElement, private readonly defaults: string[], floating: boolean, private readonly changed: (preferences: ToolbarPreferences) => void, private readonly customizeActions: ToolbarAction[] = []) {
         this.preferences = toolbarPreferences(null, defaults, floating);
@@ -123,6 +135,8 @@ export class Toolbar {
     update(core: HTMLElement[], actions: ToolbarAction[]): void { this.core = core; this.actions = actions; this.render(); }
     /** Avoid an open top panel without overwriting the user's floating position. */
     setFloatingTopInset(height: number): void { this.floatingTopInset = Math.max(0, height); this.position(); }
+    /** Like the top inset, for a panel on the left (the drawer); the saved position is kept. */
+    setFloatingLeftInset(width: number): void { this.floatingLeftInset = Math.max(0, width); this.position(); }
     toggleDock(): void { this.preferences.floating = !this.preferences.floating; this.preferences.x = 0; this.preferences.y = 0; this.render(); this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] }); }
     private action(id: string, labelled = false): HTMLButtonElement | null {
         const action = this.actions.find(action => action.id === id);
@@ -155,20 +169,31 @@ export class Toolbar {
         this.host.classList.toggle('floating', this.preferences.floating);
         this.host.classList.toggle('vertical', this.preferences.floating && this.preferences.vertical);
         this.menu.hidden = true;
-        if (this.preferences.floating) {
-            const grip = button('Leiste verschieben; Pfeiltasten bewegen, Pos1 setzt zurück', 'grip', () => { });
-            grip.className = 'toolbar-grip';
-            this.host.append(grip);
+        // The grip moves a floating bar; a click on it (or Enter) opens the bar menu:
+        // dock or float, reset the position, customize. A docked bar shows it too.
+        const floating = this.preferences.floating;
+        const grip = button(floating ? 'Leiste verschieben oder Leistenmenü öffnen' : 'Leistenmenü öffnen', 'grip', () => {
+            if (this.dragged) { this.dragged = false; return; }
+            this.openGripMenu(grip);
+        }, floating ? 'Ziehen verschiebt die Leiste, Klick öffnet das Leistenmenü (Andocken, Anpassen). Pfeiltasten bewegen, Pos1 setzt zurück.' : 'Leistenmenü: Leiste frei platzieren oder anpassen.');
+        grip.className = 'toolbar-grip';
+        grip.setAttribute('aria-haspopup', 'menu');
+        this.host.append(grip);
+        if (floating) {
             grip.addEventListener('pointerdown', event => { if (event.button !== 0)
-                return; event.preventDefault(); grip.setPointerCapture(event.pointerId); this.drag = { x: event.clientX, y: event.clientY, startX: this.preferences.x, startY: this.displayedY }; });
+                return; event.preventDefault(); grip.setPointerCapture(event.pointerId); this.dragged = false; this.drag = { x: event.clientX, y: event.clientY, startX: this.displayedX, startY: this.displayedY }; });
             grip.addEventListener('pointermove', event => { if (!this.drag)
-                return; this.preferences.x = this.drag.startX + event.clientX - this.drag.x; this.preferences.y = this.drag.startY + event.clientY - this.drag.y; this.orient(event); this.position(); });
+                return;
+                // A few pixels of jitter still count as a click.
+                if (!this.dragged && Math.hypot(event.clientX - this.drag.x, event.clientY - this.drag.y) < 4) return;
+                this.dragged = true;
+                this.preferences.x = this.drag.startX + event.clientX - this.drag.x; this.preferences.y = this.drag.startY + event.clientY - this.drag.y; this.orient(event); this.position(); });
             const end = () => { if (this.drag) {
                 this.drag = null;
-                this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] });
+                if (this.dragged) this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] });
             } };
             grip.addEventListener('pointerup', end);
-            grip.addEventListener('pointercancel', end);
+            grip.addEventListener('pointercancel', () => { end(); this.dragged = false; });
             grip.addEventListener('lostpointercapture', end);
             grip.addEventListener('keydown', event => { if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home'].includes(event.key))
                 return; event.preventDefault(); if (event.key === 'Home') {
@@ -176,7 +201,7 @@ export class Toolbar {
                 this.preferences.y = 0;
             }
             else {
-                this.preferences.x += event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0;
+                this.preferences.x = this.displayedX + (event.key === 'ArrowRight' ? 10 : event.key === 'ArrowLeft' ? -10 : 0);
                 this.preferences.y = this.displayedY + (event.key === 'ArrowDown' ? 10 : event.key === 'ArrowUp' ? -10 : 0);
             } this.position(); this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] }); });
         }
@@ -221,8 +246,9 @@ export class Toolbar {
         // Only a horizontal bar must make room below the top panel; a vertical one sits beside it.
         const inset = this.preferences.floating && this.preferences.vertical ? 0 : this.floatingTopInset;
         this.displayedY = Math.min(Math.max(0, window.innerHeight - this.host.offsetHeight - 20), Math.max(this.preferences.y, inset));
-        this.host.style.transform = `translate(${this.preferences.x}px,${this.displayedY}px)`;
-        this.host.dataset.edge = this.preferences.x + this.host.offsetWidth / 2 < window.innerWidth / 2 ? 'left' : 'right';
+        this.displayedX = Math.min(Math.max(0, window.innerWidth - this.host.offsetWidth - 20), Math.max(this.preferences.x, this.floatingLeftInset));
+        this.host.style.transform = `translate(${this.displayedX}px,${this.displayedY}px)`;
+        this.host.dataset.edge = this.displayedX + this.host.offsetWidth / 2 < window.innerWidth / 2 ? 'left' : 'right';
     }
     /** CSS may turn the bar into a vertical rail (landscape phones); overflow then runs along the height. */
     private get vertical(): boolean { return getComputedStyle(this.host).flexDirection === 'column'; }
@@ -251,13 +277,36 @@ export class Toolbar {
                     this.menu.append(node);
             }
         }
-        const configure = button('Leiste anpassen', 'settings', () => { this.menu.hidden = true; this.openCustomizer(); });
+        const configure = button('Leiste anpassen', 'toolbar', () => { this.menu.hidden = true; this.openCustomizer(); });
         configure.append(document.createTextNode('Leiste anpassen'));
         this.menu.append(configure);
         const rect = this.host.getBoundingClientRect();
         this.menu.hidden = false;
         // Below a horizontal bar; beside a vertical rail.
         const left = this.vertical ? rect.right + 6 : rect.right - this.menu.offsetWidth, top = this.vertical ? 8 : rect.bottom + 6;
+        this.menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - this.menu.offsetWidth - 8))}px`;
+        this.menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - this.menu.offsetHeight - 8))}px`;
+        this.menu.querySelector<HTMLButtonElement>('button')?.focus();
+    }
+    /** Bar menu at the grip: dock or float, reset the position, customize. */
+    private openGripMenu(grip: HTMLElement): void {
+        if (!this.menu.hidden) { this.menu.hidden = true; return; }
+        this.menu.replaceChildren();
+        const entry = (label: string, name: string, description: string, run: () => void): void => {
+            const node = button(label, name, () => { this.menu.hidden = true; run(); }, description);
+            node.append(document.createTextNode(label));
+            this.menu.append(node);
+        };
+        if (this.preferences.floating) {
+            entry('Oben andocken', 'pin', 'Schreibleiste fest am oberen Fensterrand andocken.', () => this.toggleDock());
+            entry('Position zurücksetzen', 'move', 'Die schwebende Leiste zurück in die linke obere Ecke setzen.', () => {
+                this.preferences.x = 0; this.preferences.y = 0; this.position(); this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] });
+            });
+        } else entry('Frei platzieren', 'move', 'Schreibleiste lösen und am Griff frei auf der Schreibfläche platzieren.', () => this.toggleDock());
+        entry('Leiste anpassen', 'toolbar', 'Werkzeuge sortieren und zwischen Leiste und „…“-Menü verschieben.', () => this.openCustomizer());
+        const rect = grip.getBoundingClientRect();
+        this.menu.hidden = false;
+        const left = this.vertical ? rect.right + 6 : rect.left, top = this.vertical ? rect.top : rect.bottom + 6;
         this.menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - this.menu.offsetWidth - 8))}px`;
         this.menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - this.menu.offsetHeight - 8))}px`;
         this.menu.querySelector<HTMLButtonElement>('button')?.focus();
@@ -330,7 +379,7 @@ export class Toolbar {
     }
 }
 
-export { ViewportZoom, zoomPreferences, zoomAnchor, zoomScrollDelta, addZoomLockAction, zoomControls } from './zoom.js';
+export { ViewportZoom, zoomPreferences, zoomAnchor, zoomScrollDelta, zoomStep, ZOOM_STEPS, openZoomMenu } from './zoom.js';
 export type { ZoomPreferences } from './zoom.js';
 export { linkParts, linkedText } from './links.js';
 export type { TextPart } from './links.js';

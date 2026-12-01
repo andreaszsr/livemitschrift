@@ -14,7 +14,7 @@ export async function loadExportTopic(topic: Topic, readPage: (id: string) => Pr
         if (!validSyncPage(page) || page.id !== reference.id || page.strokes.some(stroke => !stroke.complete))
             throw new Error('Ungültiger oder unvollständiger Seitenstand. Bitte den Export erneut starten.');
         points += page.strokes.reduce((total, stroke) => total + stroke.points.length, 0);
-        if (points > MAX_NOTEBOOK_POINTS) throw new Error('Das Thema ist für einen Browser-PDF-Export zu groß. Bitte den Dozenten um einen Export bitten.');
+        if (points > MAX_NOTEBOOK_POINTS) throw new Error('Das Thema ist für einen Browser-PDF-Export zu groß. Bitte die Lehrperson um einen Export.');
         pages.push(page);
     }
     progress(pages.length, topic.pages.length);
