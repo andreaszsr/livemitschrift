@@ -1273,10 +1273,16 @@ class Editor {
         indicator.setAttribute('aria-label', indicator.title);
         const connectionLabels = {off:'Nur lokal',connecting:'Verbinde …',live:'Live verbunden',reconnecting:'Verbindung unterbrochen · Verbinde erneut …',error:'Synchronisation benötigt Aufmerksamkeit'};
         const connectionLabel = this.sharingState.detail ?? connectionLabels[this.sharingState.phase];
-        const connection = button('Serververbindung und Teilen', 'link', () => this.openSharing(), `${connectionLabel} · Klicken öffnet die Verbindungseinstellungen.`);
+        const connection = button('Serververbindung und Teilen', 'cloud', () => this.openSharing(), `${connectionLabel} · Klicken öffnet die Verbindungseinstellungen.`);
         connection.dataset.connection = this.sharingState.phase;
         connection.className = 'connection-indicator';
         connection.setAttribute('aria-label', `Serververbindung: ${connectionLabel}`);
+        // A short word next to the dot, so the state does not rely on colour alone.
+        const connectionWords = {off:'Lokal',connecting:'Verbinde …',live:'Live',reconnecting:'Unterbrochen',error:'Fehler'};
+        const word = document.createElement('span');
+        word.className = 'button-label connection-word';
+        word.textContent = connectionWords[this.sharingState.phase];
+        connection.append(word);
         connection.disabled = disabled || !this.persistent;
         const descriptions: Record<string, string> = {
             undo: 'Letzte Änderung auf dieser Seite rückgängig machen (⌘/Strg+Z).',
@@ -1300,7 +1306,6 @@ class Editor {
             export: 'Das aktuelle Thema mit PDF-Hintergründen und Handschrift als PDF speichern.',
             backup: 'Das gesamte Notizbuch mit allen Themen, Seiten und PDFs als portable Sicherung speichern.',
             'restore-backup': 'Eine Sicherung als zusätzliches Notizbuch öffnen. Vorhandene Notizbücher bleiben erhalten.',
-            placement: this.toolbar.preferences.floating ? 'Schreibleiste fest am oberen Fensterrand andocken.' : 'Schreibleiste lösen und am Griff frei auf der Schreibfläche platzieren.',
             diagnostics: 'Stiftgerät, Druck, Tasten und Eingabefrequenz prüfen.',
             manage: 'Notizbücher und Themen umbenennen oder ihre Reihenfolge ändern.',
             'pen-presets': 'Eigene Farben und Strichdicken hinzufügen, verändern oder aus den Favoriten entfernen.',
@@ -1335,10 +1340,9 @@ class Editor {
         const settings = [
             action('backup', 'Notizbuch sichern', 'backup', () => this.run(async()=>{await this.requireSaved();await backupNotebook(this.notebook.id);}), {disabled:disabled||!this.persistent}),
             action('restore-backup', 'Sicherung als neues Notizbuch öffnen', 'restore', () => element<HTMLInputElement>('backup-file').click(), {disabled:disabled||!this.persistent}),
-            action('manage', 'Notizbücher und Themen verwalten', 'settings', () => this.manage()),
+            action('manage', 'Notizbücher und Themen verwalten', 'list-edit', () => this.manage()),
             action('pen-presets', 'Farben und Strichdicken konfigurieren', 'pen', () => this.penOptions()),
-            action('customize', 'Schreibleiste anpassen', 'settings', () => this.toolbar.openCustomizer()),
-            action('placement', this.toolbar.preferences.floating ? 'Leiste oben andocken' : 'Leiste frei platzieren', this.toolbar.preferences.floating ? 'pin' : 'move', () => this.toolbar.toggleDock()),
+            action('customize', 'Schreibleiste anpassen', 'toolbar', () => this.toolbar.openCustomizer()),
             action('diagnostics', 'Stifteingabe prüfen', 'diagnostic', () => { this.input.finish(); this.diagnostics.refresh(); element<HTMLDialogElement>('diagnostics-dialog').showModal(); this.paintObservation(); }),
         ];
         // The panel keeps lecture actions; rarely used administration opens a dialog.
@@ -1356,7 +1360,7 @@ class Editor {
             throw new Error('Bitte zuerst speichern.'); const id = await createTopic(this.notebook.id, name, []); this.loaded = await loadNotebook(this.notebook.id); this.display(this.notebook.topics.find(topic => topic.id === id)!.pages[0]!); this.publisher?.refresh(); }));
     }
     private blankPageAction(action: (id: string, label: string, name: string, run: () => void, extra?: Partial<ToolbarAction>) => ToolbarAction): ToolbarAction {
-        return action('blank-page', 'Leere Seite danach einfügen', 'plus', () => this.run(async () => { if (!await this.queue.flush())
+        return action('blank-page', 'Leere Seite danach einfügen', 'page-plus', () => this.run(async () => { if (!await this.queue.flush())
             throw new Error('Bitte zuerst speichern.'); const id = await insertBlankPage(this.current.id); this.loaded = await loadNotebook(this.notebook.id); this.display(findPage(this.notebook, id)); this.publisher?.refresh(); }), { disabled: !this.ready || this.busy || this.closing || !this.persistent });
     }
     private settingsDialog(actions: ToolbarAction[]): void {
@@ -1414,7 +1418,8 @@ class Editor {
             node.dataset.action = action.id;
             node.disabled = action.disabled ?? false;
             if (action.pressed !== undefined) node.setAttribute('aria-pressed', String(action.pressed));
-            if (labels[action.id]) node.append(document.createTextNode(labels[action.id]!));
+            // Every panel button carries visible text: a short label, otherwise its name.
+            node.append(document.createTextNode(labels[action.id] ?? action.label));
             panel.append(node);
         }
         panel.append(button('Werkzeugleiste schließen', 'close', () => this.togglePanel('tools-panel')));
@@ -1476,9 +1481,13 @@ class Editor {
         select.addEventListener('contextmenu', event => this.notebookMenu(event, this.notebook.id));
         header.addEventListener('contextmenu', event => this.notebookMenu(event, this.notebook.id));
         drawer.append(select);
-        const create = button('Neues Notizbuch', 'plus', () => this.createNotebookDialog());
+        // Labelled like the topic creation at the bottom of the drawer.
+        const create = button('Neues Notizbuch', 'notebook-plus', () => this.createNotebookDialog(), 'Ein neues Notizbuch anlegen, zum Beispiel für eine weitere Veranstaltung.');
+        create.append(document.createTextNode('Neues Notizbuch'));
         create.disabled = !this.persistent || this.busy;
-        const manage=button('Notizbücher und Themen verwalten','settings',()=>this.manage());manage.disabled=!this.persistent||this.busy;
+        const manage = button('Notizbücher und Themen verwalten', 'list-edit', () => this.manage(), 'Notizbücher und Themen umbenennen, sortieren oder löschen.');
+        manage.append(document.createTextNode('Verwalten'));
+        manage.disabled = !this.persistent || this.busy;
         const operations=document.createElement('div');operations.className='drawer-operations';operations.append(create,manage);
         drawer.append(operations);
         const label = document.createElement('div');
@@ -1582,7 +1591,7 @@ class Editor {
         this.contextMenu(event, [
             {label: 'Umbenennen …', icon: 'pen', run: () => this.askTitle('Notizbuch umbenennen', book.title, name => this.run(async () => { await this.requireSaved(); await renameItem(book.id, book.id, name); await this.reloadMetadata(); }), 'Speichern')},
             {label: 'Neues Notizbuch …', icon: 'plus', run: () => this.createNotebookDialog()},
-            {label: 'Verwalten …', icon: 'settings', run: () => this.manage()},
+            {label: 'Verwalten …', icon: 'list-edit', run: () => this.manage()},
             {label: 'Löschen …', icon: 'trash', danger: true, disabled: this.library.notebooks.length <= 1, run: () => this.deleteNotebookFlow(book.id)},
         ]);
     }
