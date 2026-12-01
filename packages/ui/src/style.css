@@ -11,7 +11,7 @@ dialog{max-height:calc(100dvh - 32px);overflow:auto;width:min(460px,calc(100vw -
 
 .input-profile{font-size:11px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.input-rate-option{display:flex;gap:8px;align-items:center}.input-rate-option input{width:auto;margin:0}.input-recording{position:absolute;z-index:22;bottom:12px;left:12px;display:flex;align-items:center;gap:12px;padding:8px 12px;background:var(--surface);border:1px solid var(--accent);border-radius:7px;font-size:12px;pointer-events:auto}
 
-.drawer-operations{display:flex;gap:6px}.management-row{display:flex;gap:6px;align-items:center;margin:6px 0}.management-row>span{flex:1;min-width:0;overflow-wrap:anywhere}.management-row>button{flex:none;width:34px;height:34px;padding:7px}.management-row svg{width:20px;height:20px}
+.drawer-operations{display:flex;gap:6px}.drawer-create{margin-top:10px;flex-wrap:wrap}/* Desktop drawer: creating topics sits at the bottom edge, apart from notebooks and the topic list. */.desktop-editor>#drawer:not([hidden]){display:flex;flex-direction:column}.desktop-editor>#drawer>*{flex-shrink:0}.desktop-editor>#drawer>.drawer-create{position:sticky;bottom:-14px;margin:auto -14px -14px;padding:12px 14px 14px;background:var(--surface);border-top:1px solid var(--line)}.drawer-create>button{flex:1 1 auto;justify-content:flex-start;gap:6px;font-size:13px;white-space:nowrap}.management-row{display:flex;gap:6px;align-items:center;margin:6px 0}.management-row>span{flex:1;min-width:0;overflow-wrap:anywhere}.management-row>button{flex:none;width:34px;height:34px;padding:7px}.management-row svg{width:20px;height:20px}
 
 #share-remember{width:auto;display:inline-block;margin:0 6px 0 0}
 
@@ -36,7 +36,7 @@ dialog{max-height:calc(100dvh - 32px);overflow:auto;width:min(460px,calc(100vw -
 .pen-preset-row input[type=number]{height:36px}.pen-presets-form .dialog-actions{flex-wrap:wrap}
 @media(max-width:420px){.pen-presets-columns{grid-template-columns:1fr}}
 .desktop-editor>#drawer{top:calc(var(--writing-bar-height,48px) + var(--tools-panel-height,0px))}
-.desktop-editor>#toolbar.floating~#drawer{top:var(--tools-panel-height,0px)}
+.desktop-editor>#toolbar.floating~#drawer{top:max(var(--tools-panel-height,0px),var(--drawer-bar-inset,0px))}
 .customizer-grip{cursor:grab;touch-action:none;color:var(--muted)}.customizer-row.dragging{opacity:.5}.customizer-row.dragging .customizer-grip{cursor:grabbing}.customizer-drop{height:3px;background:var(--accent);border-radius:2px;margin:3px 0;pointer-events:none}.pen-preset-row input[type=text]{font-family:monospace}
 .customizer>button[data-action]{border-color:var(--line);margin-bottom:8px}
 .connection-indicator{position:relative;flex:none;color:var(--muted)}.connection-indicator::after{content:"";position:absolute;right:3px;bottom:3px;width:7px;height:7px;border:1px solid var(--surface);border-radius:50%;background:var(--muted)}.connection-indicator[data-connection=live]{color:var(--accent)}.connection-indicator[data-connection=live]::after{background:var(--accent)}.connection-indicator[data-connection=connecting]::after,.connection-indicator[data-connection=reconnecting]::after{background:#a77620}.connection-indicator[data-connection=error]::after{background:#a33f45}

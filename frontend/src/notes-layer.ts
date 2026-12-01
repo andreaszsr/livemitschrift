@@ -23,6 +23,7 @@ export class NotesLayer {
     private readonly layer: HTMLDivElement;
     private page: NotePage | null = null;
     private placingMode = false;
+    private signature = '';
 
     constructor(private readonly paper: HTMLElement, private readonly store: NoteStore, private readonly host: NotesLayerHost) {
         this.layer = document.createElement('div');
@@ -30,7 +31,7 @@ export class NotesLayer {
         paper.append(this.layer);
         // A tap without movement fires click; swipes and scrolls do not.
         paper.addEventListener('click', event => {
-            if (!this.placingMode || !this.page || (event.target as Element).closest('.note-marker')) return;
+            if (!this.placingMode || !this.page || (event.target instanceof Element && event.target.closest('.note-marker'))) return;
             const point = host.toPoint(event.clientX, event.clientY), now = Date.now();
             this.edit({id: noteId(), pageId: this.page.id, x: point.x, y: point.y, text: '', created: now, updated: now}, true);
         });
@@ -46,9 +47,15 @@ export class NotesLayer {
 
     render(page: NotePage | null): void {
         this.page = page;
+        const notes = page ? pageNotes(this.store.all, page.id) : [];
+        // The reader renders again after every live edit; rebuilding unchanged
+        // markers between press and release would swallow a tap on a marker.
+        const signature = JSON.stringify([page?.id, page?.width, page?.height, notes]);
+        if (signature === this.signature) return;
+        this.signature = signature;
         this.layer.replaceChildren();
         if (!page) return;
-        for (const {note, number} of pageNotes(this.store.all, page.id)) {
+        for (const {note, number} of notes) {
             const marker = document.createElement('button');
             marker.type = 'button';
             marker.className = 'note-marker';

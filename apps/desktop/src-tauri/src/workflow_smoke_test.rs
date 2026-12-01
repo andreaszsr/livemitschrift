@@ -148,8 +148,11 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     action(webview,"tools")?;
     evaluate(webview,"document.querySelector('.toolbar-grip').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}));true")?;
     click(webview,"#toolbar [aria-controls=drawer]")?;
+    // The open drawer starts below the floating bar; topics are created at the end of the topic list.
+    wait_for(webview,"(() => {const d=document.getElementById('drawer'),b=document.getElementById('toolbar');return !d.hidden&&d.getBoundingClientRect().top>=b.getBoundingClientRect().bottom&&!!document.querySelector('#drawer .drawer-create [data-action=blank]')&&!!document.querySelector('#drawer .drawer-create [data-action=import]')&&Math.abs(document.querySelector('#drawer .drawer-create').getBoundingClientRect().bottom-d.getBoundingClientRect().bottom)<2&&!document.querySelector('#toolbar .toolbar-context');})()")?;
     control_help(webview)?;
     action(webview,"tools")?;
+    wait_for(webview,"!document.querySelector('#tools-panel [data-action=import]')&&!document.querySelector('#tools-panel [data-action=blank]')&&!document.querySelector('#tools-panel [data-action=image]')")?;
     wait_for(webview,&format!("(() => {{const d=document.getElementById('drawer'),p=document.getElementById('tools-panel');return !d.hidden&&!p.hidden&&d.getBoundingClientRect().top>=p.getBoundingClientRect().bottom&&document.querySelector('#toolbar [aria-controls=drawer]').getAttribute('aria-expanded')==='true'&&Math.abs(document.getElementById('paper').getBoundingClientRect().top-{top})<1;}})()"))?;
     click(webview,"#drawer [aria-label='Drawer schließen']")?;
     wait_for(webview,"document.getElementById('drawer').hidden&&!document.getElementById('tools-panel').hidden")?;
@@ -158,6 +161,7 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     action(webview,"tools")?;
     wait_for(webview,"!document.getElementById('drawer').hidden&&document.getElementById('tools-panel').hidden")?;
     click(webview,"#drawer [aria-label='Drawer schließen']")?;
+    wait_for(webview,"document.getElementById('drawer').hidden&&getComputedStyle(document.body).getPropertyValue('--drawer-bar-inset')==='0px'")?;
     action(webview,"pen-presets")?;
     control_help(webview)?;
     click(webview,"[aria-label='Farbe hinzufügen']")?;click(webview,"[aria-label='Strichdicke hinzufügen']")?;
@@ -409,14 +413,14 @@ fn library(webview:&Webview<Wry>,directory:&Path)->TestResult<()> {
     wait_for(webview,"!document.querySelector('#toolbar [aria-controls=drawer]').disabled")?;
     click(webview,"#toolbar [aria-controls=drawer]")?;
     // Navigate to the copied PDF topic; its background must resolve locally.
-    click(webview,"#drawer .topic-button:last-child")?;saved(webview,2)?;pdf(webview)?;
+    click(webview,"#drawer .topic-button:last-of-type")?;saved(webview,2)?;pdf(webview)?;
     // A topic reopens on its last viewed page, not on page 1.
     click(webview,"#toolbar [aria-label='Nächste Seite']")?;page(webview,2)?;
     click(webview,"#toolbar [aria-controls=drawer]")?;wait_for(webview,"!document.getElementById('drawer').hidden&&document.querySelectorAll('#drawer .topic-button').length===2")?;
     click(webview,"#drawer .topic-button")?;
     wait_for(webview,"document.querySelector('.page-count')?.textContent==='1 / 1'")?;
     click(webview,"#toolbar [aria-controls=drawer]")?;wait_for(webview,"!document.getElementById('drawer').hidden")?;
-    click(webview,"#drawer .topic-button:last-child")?;page(webview,2)?;
+    click(webview,"#drawer .topic-button:last-of-type")?;page(webview,2)?;
     click(webview,"#toolbar [aria-label='Vorherige Seite']")?;page(webview,1)?;saved(webview,2)?;pdf(webview)?;
     let url=start_sharing(webview)?;fs::write(directory.join("read-url"),&url)?;
     wait_for(webview,"document.getElementById('share-status').textContent==='Live · Serverstand bestätigt'")?;

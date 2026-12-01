@@ -160,9 +160,9 @@ Button names are quoted as they appear in the German UI.
 
 ### Browser viewer
 
-- **Status badge.** It shows Live, "Dozent offline" (app closed) and "Keine
+- **Status badge.** It shows Live, "Pausiert" (app closed) and "Keine
   Verbindung" (server stopped), and recovers automatically.
-- **Follow.** Follow tracks page changes and scrolling. Fast slide flipping keeps
+- **Live folgen (Follow).** It tracks page changes and scrolling. Fast slide flipping keeps
   all readers connected. Manual navigation pauses Follow.
 - **Phones (about 400 px wide).** The navigation buttons are visible. A
   horizontal swipe changes pages. A tap does not stop Follow, but vertical
