@@ -42,10 +42,29 @@ export function penPreferences(value: unknown): PenPreferences {
 
 export function writingActionIds(pen: PenPreferences): string[] {
     // Lecture essentials first: marker, laser pointer, "blank page after" and the grid.
-    // Color slots are shared: pen colors normally, marker colors while marking.
-    const slots = Math.max(pen.colors.length, pen.markerColors.length), sizes = Math.max(pen.widths.length, pen.markerWidths.length);
-    return ['undo', 'redo', 'pen', 'eraser', 'highlighter', 'lasso', 'laser', 'blank-page', 'grid', 'text', 'image', 'shape', 'snap', ...Array.from({length: sizes}, (_, index) => `width-${index}`),
+    // One width button opens the widths; colors stay directly reachable. Color
+    // slots are shared: pen colors normally, marker colors while marking.
+    const slots = Math.max(pen.colors.length, pen.markerColors.length);
+    return ['undo', 'redo', 'pen', 'eraser', 'highlighter', 'lasso', 'laser', 'blank-page', 'grid', 'text', 'image', 'shape', 'snap', 'width',
         ...Array.from({length: slots}, (_, index) => `color-${index}`)];
+}
+
+/** Groups of the writing bar; a divider separates adjacent actions of different groups. */
+export function writingActionGroup(id: string): string {
+    if (id === 'undo' || id === 'redo') return 'history';
+    if (['pen', 'eraser', 'highlighter', 'lasso', 'laser'].includes(id)) return 'tools';
+    if (id === 'width') return 'width';
+    if (id.startsWith('color-')) return 'colors';
+    return 'objects';
+}
+
+/** Since 0.4 one width button replaces the separate width favorites; it takes the place of the first. */
+export function withWidthMenu(pinned: string[]): string[] {
+    const first = pinned.findIndex(id => id.startsWith('width-'));
+    const rest = pinned.filter(id => !id.startsWith('width-'));
+    if (first < 0 || rest.includes('width')) return rest;
+    rest.splice(pinned.slice(0, first).filter(id => !id.startsWith('width-')).length, 0, 'width');
+    return rest;
 }
 
 /** Retain deliberate ordering/hiding; newly added favorites start visible. */

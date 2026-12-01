@@ -6,10 +6,12 @@ import { LinePreview } from './line-preview.js';
 import { ShapePreview } from './shape-preview.js';
 import { imageFile, prepareImage } from './image-import.js';
 import { TextEditor } from './text-editor.js';
+import { SelectionBar } from './selection-bar.js';
+import type { SelectionBarAction } from './selection-bar.js';
 import sansFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftSans.ttf?url';
 import monoFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftMono.ttf?url';
 import { loadPdfDocument, NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { button, escapeHtml, icon, ImageLayer, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
+import { actionAnchor, button, escapeHtml, icon, ImageLayer, openActionMenu, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
 import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
 import { closeApp, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
@@ -23,7 +25,7 @@ import { DeltaPublisher } from './delta-publisher.js';
 import type { SharingState } from './sharing-state.js';
 import { InputMetrics } from './input-metrics.js';
 import { InputDiagnostics } from './input-diagnostics.js';
-import { penPreferences, updatedWritingPins, writingActionIds } from './pen-presets.js';
+import { penPreferences, updatedWritingPins, withWidthMenu, writingActionGroup, writingActionIds } from './pen-presets.js';
 import type { PenPreferences } from './pen-presets.js';
 import { penPresetsForm } from './pen-presets-dialog.js';
 import { effectiveGrid, GRID_CSS_PROPERTIES, gridBackground, gridPreferenceKey, gridSpacingUnits, LAST_GRID_KEY, parseGrid, parseNotebookGrid, serializeNotebookGrid } from './page-grid.js';
@@ -95,6 +97,7 @@ class Editor {
     private pendingPointer: {x: number; y: number} | null = null;
     private pointerTimer: number | undefined;
     private readonly selectionOverlay: SelectionOverlay;
+    private readonly selectionBar: SelectionBar;
     /** Hold-to-straighten: pause detection for the active stroke, and the line replacing it. */
     private readonly hold = new HoldDetector();
     private holdTimer: number | undefined;
@@ -161,6 +164,7 @@ class Editor {
         });
         this.laser = new LaserPointer(this.paper, this.pageSize);
         this.selectionOverlay = new SelectionOverlay(this.paper, this.pageSize);
+        this.selectionBar = new SelectionBar(this.paper);
         this.linePreview = new LinePreview(this.paper, this.pageSize);
         this.shapePreview = new ShapePreview(this.paper, this.pageSize);
         // Local image files become blob URLs; they are immutable, so each is read once per session.
@@ -254,6 +258,7 @@ class Editor {
         const last = points.at(-1);
         if (!last) return;
         if (this.lassoPath) { this.lassoPath.push(...points); this.selectionOverlay.lasso(this.lassoPath); return; }
+        this.selectionBar.hide();
         if (this.textDrag) { this.textMove(last); return; }
         if (this.imageDrag) { this.imageMove(last); return; }
         const move = this.move!;
@@ -274,16 +279,18 @@ class Editor {
             const path = this.lassoPath; this.lassoPath = null;
             this.selection = lassoSelection(this.current.strokes, path);
             this.selectionOverlay.select(this.selectionBounds());
+            this.updateSelectionBar();
         } else if (this.move) {
             const move = this.move; this.move = null;
             if (move.frame !== null) cancelAnimationFrame(move.frame);
-            if (Math.hypot(move.offset.x, move.offset.y) < .5) { this.redrawPage(); this.selectionOverlay.select(this.selectionBounds()); return; }
+            if (Math.hypot(move.offset.x, move.offset.y) < .5) { this.redrawPage(); this.selectionOverlay.select(this.selectionBounds()); this.updateSelectionBar(); return; }
             // A move is "remove the originals, insert moved copies with the same
             // identities", which storage, server and viewers already support.
             const moved = translateStrokes(this.selection, move.offset);
             this.commitEdit(this.history().record(this.current.id, this.current.height, moved, this.selection));
             this.selection = this.current.strokes.filter(stroke => moved.some(item => item.id === stroke.id));
             this.selectionOverlay.select(this.selectionBounds());
+            this.updateSelectionBar();
         }
     }
     private clearSelection(): void {
@@ -291,6 +298,25 @@ class Editor {
         this.selection = []; this.lassoPath = null; this.selectionOverlay.clear();
         this.selectImage(null);
         this.selectText(null);
+        this.updateSelectionBar();
+    }
+    /** The floating bar for the current selection: strokes, an image or a text box (#61). */
+    private updateSelectionBar(): void {
+        const text = this.pageText(this.selectedText), image = this.pageImage(this.selectedImage), strokes = this.selection.length ? this.selectionBounds() : null;
+        if (this.textEditor.active || (!text && !image && !strokes)) { this.selectionBar.hide(); return; }
+        const copy = (run: () => void): SelectionBarAction => ({label: 'Kopieren', icon: 'copy', description: 'Auswahl kopieren (⌘C); mit ⌘V unter dem Zeiger einfügen.', run});
+        const cut = (run: () => void): SelectionBarAction => ({label: 'Ausschneiden', icon: 'cut', description: 'Auswahl ausschneiden (⌘X).', run});
+        const remove = (run: () => void): SelectionBarAction => ({label: 'Löschen', icon: 'trash', description: 'Auswahl löschen (⌫).', run});
+        if (text) {
+            this.selectionBar.show({left: text.x, top: text.y, right: text.x + text.width, bottom: text.y + textBoxLayout(text).height}, [
+                {label: 'Bearbeiten', icon: 'pen', description: 'Den Text bearbeiten (auch Doppeltipp oder Enter).', run: () => this.editText(text)},
+                copy(() => this.copyText(false)), cut(() => this.copyText(true)), remove(() => this.deleteText())]);
+        } else if (image) {
+            this.selectionBar.show({left: image.x, top: image.y, right: image.x + image.width, bottom: image.y + image.height},
+                [copy(() => this.copyImage(false)), cut(() => this.copyImage(true)), remove(() => this.deleteImage())]);
+        } else if (strokes) {
+            this.selectionBar.show(strokes, [copy(() => this.copySelection(false)), cut(() => this.copySelection(true)), remove(() => this.deleteSelection())]);
+        }
     }
     private redrawPage(): void {
         this.ink.replace({ type: 'snapshot', page: this.pageSize, strokes: this.current.strokes });
@@ -307,6 +333,7 @@ class Editor {
         const box = this.pageText(id);
         this.selectedText = box?.id ?? null;
         this.texts.select(box ?? null);
+        this.updateSelectionBar();
     }
     /** Text tool: a tap on a box edits it, elsewhere it starts a new box at the tap. */
     private textTap(point: Point): void {
@@ -416,6 +443,7 @@ class Editor {
         const image = this.pageImage(id);
         this.selectedImage = image?.id ?? null;
         this.images.select(image ?? null);
+        this.updateSelectionBar();
     }
     /** A lasso tap on an image selects it; dragging inside moves it, dragging a corner handle resizes it. */
     private imageStart(point: Point): boolean {
@@ -749,6 +777,8 @@ class Editor {
             // Actions that joined the writing bar later appear once on existing layouts.
             if (toolbarPreference && typeof toolbarPreference === 'object' && Array.isArray((toolbarPreference as {pinned?: unknown}).pinned)) {
                 const pinned = (toolbarPreference as {pinned: unknown[]}).pinned;
+                // 0.4: one width button replaces the separate width favorites, in the place of the first.
+                if (this.library.preferences['toolbar-width-menu'] !== 'true') pinned.splice(0, pinned.length, ...withWidthMenu(pinned.filter((id): id is string => typeof id === 'string')));
                 for (const [flag, ids] of [['toolbar-grid-added', ['grid']], ['toolbar-shapes-added', ['shape', 'snap']], ['toolbar-text-added', ['text']], ['toolbar-image-added', ['image']]] as const) {
                     if (this.library.preferences[flag] === 'true') continue;
                     for (const id of ids) if (!pinned.includes(id)) {
@@ -762,6 +792,7 @@ class Editor {
             this.preference('toolbar-shapes-added', 'true');
             this.preference('toolbar-text-added', 'true');
             this.preference('toolbar-image-added', 'true');
+            this.preference('toolbar-width-menu', 'true');
             const storedShape = this.library.preferences['shape-kind'];
             if (SHAPE_KINDS.includes(storedShape as ShapeKind)) this.shapeKind = storedShape as ShapeKind;
             this.snap = this.library.preferences.snap === 'true';
@@ -1068,22 +1099,22 @@ class Editor {
         this.commitEdit(this.history().record(this.current.id, this.current.height, inserted, []));
     }
     private shapeMenu(): void {
-        const dialog = this.dialog('Form wählen'), list = document.createElement('div');
-        list.className = 'settings-actions';
-        for (const kind of SHAPE_KINDS) {
-            const node = button(SHAPE_LABELS[kind], `shape-${kind}`, () => {
-                dialog.close();
-                this.shapeKind = kind;
-                this.preference('shape-kind', kind);
-                this.selectTool('shape');
-            }, `${SHAPE_LABELS[kind]}: ${SHAPE_HINTS[kind]}`);
-            node.dataset.shape = kind;
-            node.setAttribute('aria-pressed', String(kind === this.shapeKind));
-            node.append(document.createTextNode(SHAPE_LABELS[kind]));
-            list.append(node);
-        }
-        dialog.append(list);
-        dialog.showModal();
+        this.input.finish();
+        openActionMenu(actionAnchor('shape'), 'Form wählen', SHAPE_KINDS.map(kind => ({
+            label: SHAPE_LABELS[kind], description: `${SHAPE_LABELS[kind]}: ${SHAPE_HINTS[kind]}`, icon: `shape-${kind}`, checked: kind === this.shapeKind, value: kind,
+            run: () => { this.shapeKind = kind; this.preference('shape-kind', kind); this.selectTool('shape'); },
+        })));
+    }
+    /** The width button's menu: the pen (or, while marking, the marker) widths. */
+    private widthMenu(): void {
+        this.input.finish();
+        const marking = this.drawingTool === 'highlighter', widths = marking ? this.pen.markerWidths : this.pen.widths, current = marking ? this.pen.markerWidth : this.width;
+        const kind = marking ? 'Markerdicke' : 'Strichdicke';
+        openActionMenu(actionAnchor('width'), kind, widths.map((width, index) => ({
+            label: `${kind} ${width.toLocaleString('de-DE')}`, strokeWidth: width, checked: width === current, value: String(index),
+            description: marking ? `Mit Markerdicke ${width.toLocaleString('de-DE')} weiter markieren.` : `Mit Strichdicke ${width.toLocaleString('de-DE')} weiterschreiben. Wählt gleichzeitig den Stift aus.`,
+            run: () => marking ? this.chooseMarker(this.pen.markerColor, width) : this.choosePen(this.color, width),
+        })));
     }
     private toggleSnap(): void {
         this.snap = !this.snap;
@@ -1311,7 +1342,7 @@ class Editor {
             'pen-presets': 'Eigene Farben und Strichdicken hinzufügen, verändern oder aus den Favoriten entfernen.',
             customize: 'Werkzeuge sortieren und zwischen sichtbarer Leiste und dem „…“-Menü verschieben.',
         };
-        const action = (id: string, label: string, name: string, run: () => void, extra: Partial<ToolbarAction> = {}): ToolbarAction => ({ id, label, description: descriptions[id], icon: name, run, disabled, ...extra });
+        const action = (id: string, label: string, name: string, run: () => void, extra: Partial<ToolbarAction> = {}): ToolbarAction => ({ id, label, description: descriptions[id], icon: name, run, disabled, group: writingActionGroup(id), ...extra });
         const marking = this.drawingTool === 'highlighter';
         this.toolbar.update([drawer, tools, navigation, indicator, connection], [
             action('undo', 'Rückgängig', 'undo', () => this.undoRedo(false), {disabled: disabled || !this.history().canUndo}),
@@ -1325,13 +1356,11 @@ class Editor {
             action('grid', 'Raster', 'grid', () => this.gridDialog()),
             action('text', 'Text', 'text', () => this.selectTool('text'), {pressed: this.drawingTool === 'text'}),
             action('image', 'Bild einfügen', 'image', () => element<HTMLInputElement>('image-file').click(), { disabled: disabled || !this.persistent }),
-            action('shape', `Form: ${SHAPE_LABELS[this.shapeKind]}`, `shape-${this.shapeKind}`, () => { if (this.tool === 'shape') this.shapeMenu(); else this.selectTool('shape'); }, {pressed: this.drawingTool === 'shape'}),
+            action('shape', `Form: ${SHAPE_LABELS[this.shapeKind]}`, `shape-${this.shapeKind}`, () => { if (this.tool === 'shape') this.shapeMenu(); else this.selectTool('shape'); }, {pressed: this.drawingTool === 'shape', menu: () => this.shapeMenu()}),
             action('snap', 'Am Raster einrasten', 'snap', () => this.toggleSnap(), {pressed: this.snap}),
-            // While marking, the shared width/color slots show the marker presets.
-            ...(marking ? this.pen.markerWidths.map((width, index) => action(`width-${index}`, `Markerdicke ${width.toLocaleString('de-DE')}`, 'marker',
-                () => this.chooseMarker(this.pen.markerColor, width), {description: `Mit Markerdicke ${width.toLocaleString('de-DE')} weiter markieren.`, strokeWidth: width, pressed: this.pen.markerWidth === width}))
-                : this.pen.widths.map((width, index) => action(`width-${index}`, `Strichdicke ${width.toLocaleString('de-DE')}`, 'pen',
-                () => this.choosePen(this.color, width), {description: `Mit Strichdicke ${width.toLocaleString('de-DE')} weiterschreiben. Wählt gleichzeitig den Stift aus.`, strokeWidth: width, pressed: this.width === width}))),
+            // While marking, the width button and the shared color slots show the marker presets.
+            action('width', `${marking ? 'Markerdicke' : 'Strichdicke'} ${(marking ? this.pen.markerWidth : this.width).toLocaleString('de-DE')}`, marking ? 'marker' : 'pen', () => this.widthMenu(),
+                {description: `${marking ? 'Markerdicke' : 'Strichdicke'} wählen. Die Favoriten bearbeiten Sie unter „Farben und Strichdicken“.`, strokeWidth: marking ? this.pen.markerWidth : this.width, menu: () => this.widthMenu()}),
             ...(marking ? this.pen.markerColors.map((color, index) => action(`color-${index}`, `Markerfarbe ${color}`, 'marker',
                 () => this.chooseMarker(color, this.pen.markerWidth), {description: `Mit Markerfarbe ${color} weiter markieren.`, color, pressed: this.pen.markerColor === color}))
                 : this.pen.colors.map((color, index) => action(`color-${index}`, `Stiftfarbe ${color}`, 'pen',
