@@ -24,7 +24,7 @@ to overwrite existing deployment files or a publisher key. Edit `.env`:
 ```dotenv
 DOMAIN=notes.example.org
 ACME_EMAIL=operator@example.org
-LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.3.0
+LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.3.1
 ```
 
 Use the actual published version or its immutable `@sha256:...` digest, or a
@@ -71,10 +71,10 @@ On the server (or any machine with the same CPU architecture), from a checkout o
 the release you want to run:
 
 ```sh
-docker build -t livemitschrift:0.3.0 .
+docker build -t livemitschrift:0.3.1 .
 ```
 
-Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.3.0` in `.env` and skip
+Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.3.1` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
@@ -203,6 +203,9 @@ desktop app: a 0.2 server rejects image uploads (the app then reports that the
 server needs an update) and text box edits. A rollback to 0.2 keeps the database
 readable only while no page holds an image or text box; otherwise restore the
 backup taken before the update.
+
+Release 0.3.1 moves the image to Debian 13 and changes no data or protocol, so
+the desktop app 0.3.0 keeps working and a rollback to 0.3.0 needs no restore.
 
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
