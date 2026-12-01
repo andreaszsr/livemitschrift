@@ -57,8 +57,9 @@ or browse on their own, and they need no account or app.
   (asked when creating one), changeable per topic and per page.
 - **Lecture navigation.** ←/→ and Page Up/Down change pages, so presenter remotes
   and tablet ExpressKeys work. "Ganze Seite" zoom fits the slide and all annotations to the screen.
-- **Writing bar.** The bar can be configured, floating or docked. A floating bar
-  turns vertical at the left or right window edge.
+- **Writing bar.** The bar can be configured, floating or docked; a click on its
+  grip opens the bar menu (dock, float, reset, customize). A floating bar turns
+  vertical at the left or right window edge.
 - **Organizing.** Notebooks and topics can be renamed and deleted, also by
   right-click. Topics are reordered by dragging.
 - **Export and backup.** PDF export of a topic into a remembered folder per

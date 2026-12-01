@@ -27,6 +27,8 @@ export class TextEditor {
         const root = document.createElement('div'), field = document.createElement('textarea'), bar = document.createElement('div');
         root.className = 'text-editor';
         field.value = box.text;
+        // One line tall to start with; fit() grows it with the content.
+        field.rows = 1;
         field.maxLength = MAX_TEXT_LENGTH;
         field.spellcheck = false;
         field.title = 'Text eingeben. Links mit https:// werden für Studierende anklickbar. Esc oder „Fertig“ beendet die Eingabe.';
@@ -39,6 +41,7 @@ export class TextEditor {
         const sizes = TEXT_SIZES.map(size => this.button(SIZE_LABELS[size], `Schriftgröße ${SIZE_LABELS[size].toLowerCase()}.`, () => this.update({size})));
         const code = this.button('Code', 'Code: Festbreitenschrift, Leerzeichen und Einrückung bleiben erhalten, keine Links.', () => this.update({code: !this.box!.code}));
         const finish = this.button('Fertig', 'Eingabe beenden und das Textfeld speichern.', () => this.done());
+        finish.classList.add('primary');
         bar.append(...sizes, code, finish);
         // Keep the textarea focused when a bar button is pressed.
         bar.addEventListener('pointerdown', event => event.preventDefault());
@@ -87,6 +90,16 @@ export class TextEditor {
         if (!field) return;
         field.style.height = 'auto';
         field.style.height = `${Math.max(field.scrollHeight, 1)}px`;
+        this.placeBar();
+    }
+
+    /** The option bar sits above the box, or below it when there is no room above (a box at the top of the view). */
+    private placeBar(): void {
+        const root = this.root, bar = root?.querySelector<HTMLElement>('.text-options');
+        if (!root || !bar) return;
+        root.classList.remove('bar-below');
+        const view = (this.paper.closest('.viewport') ?? this.paper).getBoundingClientRect();
+        if (root.getBoundingClientRect().top - bar.offsetHeight - 14 < view.top) root.classList.add('bar-below');
     }
 
     private button(label: string, title: string, run: () => void): HTMLButtonElement {

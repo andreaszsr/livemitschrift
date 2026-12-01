@@ -147,6 +147,7 @@ fn start_sharing(webview:&Webview<Wry>)->TestResult<String>{
 }
 
 fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
+    wait_for(webview,"document.querySelector('#toolbar .connection-word')?.textContent==='Lokal'")?;
     wait_for(webview,"document.getElementById('tools-panel').hidden&&!!document.querySelector('#toolbar [data-action=undo]')&&!document.querySelector('#toolbar [data-action=zoom]')&&!document.querySelector('#toolbar [data-action=import]')")?;
     control_help(webview)?;
     wait_for(webview,"document.querySelector('.connection-indicator')?.dataset.connection==='off'&&document.querySelector('.connection-indicator').title.includes('Nur lokal')")?;
@@ -264,7 +265,11 @@ fn local(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     zoom_lock(webview)?;
     select_pdf(webview,b"not a valid PDF","broken.pdf")?;wait_for(webview,"!document.getElementById('error').hidden")?;saved(webview,2)?;page(webview,1)?;
     evaluate(webview,"document.getElementById('error').hidden=true;true")?;
-    action(webview,"placement")?;wait_for(webview,"!document.getElementById('toolbar').classList.contains('floating')")?;
+    // Docking happens from the grip's bar menu, no longer from the settings dialog.
+    wait_for(webview,"!document.querySelector('#editor-dialog .settings-actions [data-action=placement]')")?;
+    click(webview,"#toolbar .toolbar-grip")?;wait_for(webview,"!document.querySelector('body>.toolbar-menu').hidden")?;
+    evaluate(webview,"[...document.querySelectorAll('body>.toolbar-menu button')].find(b=>b.textContent==='Oben andocken').click();true")?;
+    wait_for(webview,"!document.getElementById('toolbar').classList.contains('floating')&&!!document.querySelector('#toolbar .toolbar-grip')")?;
     action(webview,"tools")?;click(webview,"#toolbar [aria-controls=drawer]")?;
     wait_for(webview,"(() => {const d=document.getElementById('drawer'),p=document.getElementById('tools-panel');return !d.hidden&&!p.hidden&&d.getBoundingClientRect().top>=p.getBoundingClientRect().bottom;})()")?;
     click(webview,"#tools-panel [aria-label='Werkzeugleiste schließen']")?;
@@ -500,6 +505,8 @@ fn library(webview:&Webview<Wry>,directory:&Path)->TestResult<()> {
     let tap=|x:f64,y:f64|evaluate(webview,&format!("(() => {{const v=document.getElementById('viewport').getBoundingClientRect(),send=(phase,buttons)=>window.dispatchEvent(new CustomEvent('livemitschrift-native-input',{{detail:{{phase,x:v.left+{x},y:v.top+{y},pointerType:'mouse',pressure:0,buttons,button:0,eraser:false}}}}));send('down',1);send('up',0);return true;}})()"));
     tap(200.0,520.0)?;
     wait_for(webview,"document.activeElement===document.querySelector('.text-editor textarea')")?;
+    // "Fertig" is the primary action; an empty box starts one line tall; the bar never leaves the view.
+    wait_for(webview,"(() => {const f=document.querySelector('.text-editor textarea'),d=document.querySelector('.text-options button.primary'),bar=document.querySelector('.text-options').getBoundingClientRect(),v=document.getElementById('viewport').getBoundingClientRect();return d?.textContent==='Fertig'&&f.getBoundingClientRect().height<parseFloat(getComputedStyle(f).lineHeight)*1.5&&bar.top>=v.top;})()")?;
     control_help(webview)?;
     evaluate(webview,"(() => {const f=document.querySelector('.text-editor textarea');f.value='Skript zur Vorlesung mit einem längeren Satz, der umbrechen muss: https://example.org/vorlesung/skript';f.dispatchEvent(new Event('input'));return true;})()")?;
     click(webview,".text-options button:last-child")?;
