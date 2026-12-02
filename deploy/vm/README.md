@@ -40,10 +40,10 @@ backend (`maintenance` does). Browsers may keep already loaded PDF pages cached 
 While in lockdown users see the proxy's error page.
 
 ## Installation
-1. `docker build --build-arg LIVEMITSCHRIFT_SOURCE_REVISION=<tag> -t livemitschrift:0.3.0 .` (or build elsewhere and `docker save`/`docker load`).
+1. `docker build --build-arg LIVEMITSCHRIFT_SOURCE_REVISION=<tag> -t livemitschrift:0.4.0 .` (or build elsewhere and `docker save`/`docker load`).
 2. `install -D -m 600 lm.conf.example /etc/livemitschrift/lm.conf`, edit it. `./install.sh` (refuses to lock out your SSH session).
 3. Optional: own certificate in `/etc/livemitschrift/tls/`, `datenschutz.html` in `/opt/livemitschrift/config/`.
-4. **Check once:** open the site from two client networks and look at `/var/log/nginx/livemitschrift.access.log`. If all lines show the proxy's network, `X-Forwarded-For` is missing and all users share the limit of 10 sockets.
+4. **Check once:** open the site from two client networks and look at `/var/log/nginx/livemitschrift.access.log`. If all lines show the proxy's network, `X-Forwarded-For` is missing and all users share one address: the limits per address (`CONN_PER_IP` sockets in nginx, 75 % of the 200 readers in the backend) then apply to everyone together.
 
 Rollback: `lmctl maintenance on`, `systemctl disable --now livemitschrift-firewall; nft delete table inet livemitschrift`.
 
@@ -57,7 +57,12 @@ Rollback: `lmctl maintenance on`, `systemctl disable --now livemitschrift-firewa
 
 ## Tested
 
-On a Debian 13.8 VM (kernel 6.12, Docker 26.1.5, nginx 1.26.3): direct access from non-proxy addresses,
+`scripts/test_vm_deployment.py` installs this setup on a disposable Debian 13 VM
+(Lima on macOS) and checks it from the host; see
+[testing](../../docs/testing.md#vm-deployment-behind-a-proxy-macos-lima).
+Not covered: Proxmox, a real organisation proxy, the Mac app against the switches.
+
+Manual tests when this setup was written: on a Debian 13.8 VM (kernel 6.12, Docker 26.1.5, nginx 1.26.3): direct access from non-proxy addresses,
 container egress, path tricks, every switch (including cutting a running publisher), maintenance with and without
 nginx, lockdown, persistence over reboots, an invalid nginx configuration, and the viewer in Chromium with PDF/live
-switched off. IPv6: access, firewall, lockdown and the info page. Not tested: Proxmox, the Mac app against the switches.
+switched off. IPv6: access, firewall, lockdown and the info page.

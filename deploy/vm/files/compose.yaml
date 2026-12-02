@@ -11,6 +11,10 @@ services:
       LIVEMITSCHRIFT_PUBLISHER_KEY_FILE: /run/secrets/publisher_key
       LIVEMITSCHRIFT_TRUSTED_PROXIES: 172.30.81.1
       LIVEMITSCHRIFT_PRIVACY_FILE: /config/datenschutz.html
+      # Same reader limits as deploy/compose.yaml: one client address may hold 75 %,
+      # so a lecture behind one campus NAT address can reach 150 of 200 readers.
+      LIVEMITSCHRIFT_MAX_READERS: "200"
+      LIVEMITSCHRIFT_MAX_CONNECTIONS: "240"
     secrets: [publisher_key]
     volumes:
       - notes:/data
@@ -19,8 +23,8 @@ services:
     tmpfs: ["/tmp:size=64m,mode=1777"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 2g
-    memswap_limit: 2g
+    mem_limit: 1g
+    memswap_limit: 1g
     pids_limit: 128
     networks:
       private:

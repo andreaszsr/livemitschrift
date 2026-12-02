@@ -24,7 +24,8 @@ apt-get install -y -q --no-install-recommends nginx-light nftables docker.io doc
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 docker image inspect "$IMAGE" >/dev/null 2>&1 || { echo "Image $IMAGE not present: docker load / docker build it first."; exit 1; }
 
-install -d -m 755 /usr/local/lib/livemitschrift /etc/livemitschrift/generated
+# nginx (www-data) reads the info page below /etc/livemitschrift; lm.conf itself stays 0600.
+install -d -m 755 /etc/livemitschrift /usr/local/lib/livemitschrift /etc/livemitschrift/generated
 install -d -m 700 /etc/livemitschrift/tls /opt/livemitschrift /opt/livemitschrift/secrets /var/lib/livemitschrift
 install -d -m 755 /opt/livemitschrift/config
 install -m 755 lmctl /usr/local/sbin/lmctl

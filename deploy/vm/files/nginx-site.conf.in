@@ -109,7 +109,9 @@ server {
         proxy_pass http://lm_backend;
     }
     location / {
-        limit_conn lm_http 32;
+        # Generous: a whole lecture behind one NAT address opens the viewer and
+        # loads its slides at the same moment. The backend bounds readers itself.
+        limit_conn lm_http 256;
         proxy_read_timeout 30s;
         proxy_pass http://lm_backend;
     }
