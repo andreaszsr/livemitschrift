@@ -39,7 +39,7 @@ async fn save(bytes: Vec<u8>, name: String, extension: &str) -> Result<bool, Str
         return Ok(true);
     }
     let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("LiveMitschrift speichern")
+        .set_title("LiveMitschrift")
         .set_file_name(name)
         .add_filter("LiveMitschrift", &[extension])
         .save_file()
@@ -53,20 +53,21 @@ async fn save(bytes: Vec<u8>, name: String, extension: &str) -> Result<bool, Str
     Ok(true)
 }
 /// Folder for PDF exports, chosen by the user; the app remembers it per notebook.
+/// The dialog title comes from the UI in its language.
 #[tauri::command]
-pub async fn choose_export_folder(current: Option<String>) -> Result<Option<String>, String> {
+pub async fn choose_export_folder(current: Option<String>, title: String) -> Result<Option<String>, String> {
     #[cfg(feature = "workflow-smoke-test")]
     if let Some(directory) = std::env::var_os("LIVEMITSCHRIFT_EXPORT_TEST_DIR") {
         return Ok(Some(directory.to_string_lossy().into_owned()));
     }
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Exportordner wählen");
+    let mut dialog = rfd::AsyncFileDialog::new().set_title(title.chars().take(100).collect::<String>());
     if let Some(current) = current.filter(|path| Path::new(path).is_dir()) {
         dialog = dialog.set_directory(current);
     }
     let Some(folder) = dialog.pick_folder().await else {
         return Ok(None);
     };
-    folder.path().to_str().map(|path| Some(path.to_owned())).ok_or_else(|| "Der Ordnername wird nicht unterstützt.".into())
+    folder.path().to_str().map(|path| Some(path.to_owned())).ok_or_else(|| "LM:export-folder-name".into())
 }
 
 #[derive(serde::Deserialize)]
@@ -99,10 +100,10 @@ pub async fn export_pdf_to_folder(request: tauri::ipc::Request<'_>) -> Result<St
     }
     let folder = Path::new(&target.folder);
     if !folder.is_absolute() || !folder.is_dir() {
-        return Err("Der Exportordner ist nicht verfügbar.".into());
+        return Err("LM:export-folder-unavailable".into());
     }
     if !valid_export_name(&target.name) {
-        return Err("Ungültiger Dateiname.".into());
+        return Err("LM:invalid-file-name".into());
     }
     let path = folder.join(format!("{}.pdf", target.name));
     if path.exists() && !target.replace {

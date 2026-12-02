@@ -25,14 +25,21 @@ system does not support collaborative editing.
   language. German is the reference; the English catalogue has the type
   `typeof de`, so missing keys fail the build. Texts with parameters are
   functions. Tests also compare the catalogues at runtime.
-- Static markup (`frontend/notebook.html`) names its texts with `data-i18n`,
+- Static markup (`frontend/notebook.html`, `apps/desktop/index.html`) names its
+  texts with `data-i18n`,
   `data-i18n-title` and `data-i18n-label`; `localize()` in `packages/ui` fills
   them in.
 - The language is chosen once at start-up. Switching stores the choice and
-  reloads the page.
+  reloads the page. The desktop app first saves all edits and preferences, as
+  when quitting, and stores the choice as an app preference in SQLite. It reads
+  the macOS languages through the Rust layer, because WKWebView reports the
+  app bundle's language. The native smoke tests run in German.
+- The Rust layer reports known problems as codes (`LM:<code>[:<number>]`),
+  which `errorText()` in `apps/desktop/src/messages.ts` translates. The server
+  already reports WebSocket close codes and HTTP status codes, which the app
+  translates the same way.
 - Pages without scripts (landing page, maintenance page) show both languages.
   Operator tools and logs are English only.
-- The viewer is translated. The desktop app still uses German (issue #94).
 
 ## Components
 

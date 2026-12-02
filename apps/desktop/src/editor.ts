@@ -33,9 +33,13 @@ import type { NotebookGrid } from './page-grid.js';
 import { gridFields } from './grid-dialog.js';
 import { LAST_PAGES_KEY, parseLastPages, rememberPage, resumePage } from './last-pages.js';
 import '@livemitschrift/ui/style.css';
+import { chooseLocale, currentLocale, isLocale } from '@livemitschrift/core';
+import type { Locale } from '@livemitschrift/core';
+import { errorText, formatNumber, shapeHint, shapeLabel, text as t } from './messages.js';
+import { LANGUAGE_KEY, LANGUAGE_NAMES, startup } from './language.js';
 function element<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node)
     throw new Error(`Missing element: ${id}`); return node as T; }
-function report(error: unknown): void { element('error-message').textContent = String(error); element('error').hidden = false; }
+function report(error: unknown): void { element('error-message').textContent = errorText(error); element('error').hidden = false; }
 function parse(value: string | undefined): unknown { try {
     return value ? JSON.parse(value) : null;
 }
@@ -43,18 +47,16 @@ catch {
     return null;
 } }
 type Tool = 'pen' | 'eraser' | 'highlighter' | 'laser' | 'lasso' | 'shape' | 'text';
-const SHAPE_LABELS: Record<ShapeKind, string> = {rectangle: 'Rechteck', circle: 'Kreis', quadrant: 'Koordinatensystem', cross: 'Achsenkreuz'};
-const SHAPE_HINTS: Record<ShapeKind, string> = {rectangle: 'Von Ecke zu Ecke ziehen.', circle: 'Vom Mittelpunkt aus ziehen; der Abstand ist der Radius.', quadrant: 'Am Ursprung ansetzen und zum Ende der Achsen ziehen (ein Quadrant).', cross: 'Ein Rechteck aufziehen; die Achsen kreuzen sich in der Mitte (vier Quadranten).'};
 /** Snap spacing when the page has no visible grid. */
 const DEFAULT_SNAP_MM = 5;
 const TOOL_KEYS: Record<string, Tool> = {p: 'pen', e: 'eraser', h: 'highlighter', l: 'laser', s: 'lasso', t: 'text'};
 /** Width of a new text box in document units (about 8.4 cm on A4). */
 const NEW_TEXT_WIDTH = 480;
-const initialPage: NotePage = { id: 'local-page', title: 'Seite 1', ...PAGE_SIZE, background: null, strokes: [], nextOrder: 0 };
+const initialPage: NotePage = { id: 'local-page', title: t().defaultPage, ...PAGE_SIZE, background: null, strokes: [], nextOrder: 0 };
 class Editor {
     private readonly persistent = desktopStorageAvailable();
-    private library: Library = { notebooks: [{ id: 'local-document', title: 'Meine Notizen' }], preferences: {} };
-    private loaded: NotebookLoad = { notebook: { id: 'local-document', title: 'Meine Notizen', topics: [{ id: 'local-topic', title: 'Mitschrift', pages: [structuredClone(initialPage)] }] }, secret: '' };
+    private library: Library = { notebooks: [{ id: 'local-document', title: t().defaultNotebook }], preferences: {} };
+    private loaded: NotebookLoad = { notebook: { id: 'local-document', title: t().defaultNotebook, topics: [{ id: 'local-topic', title: t().defaultTopic, pages: [structuredClone(initialPage)] }] }, secret: '' };
     private current = structuredClone(initialPage);
     private readonly pageSize = { ...PAGE_SIZE };
     private readonly ink = new InkDocument();
@@ -171,10 +173,10 @@ class Editor {
         this.texts = new TextLayer(this.paper, href => void openLink(href).catch(report));
         this.textEditor = new TextEditor(this.paper, () => this.finishText());
         this.images = new ImageLayer(this.paper, this.canvas, async assetId => URL.createObjectURL(new Blob([(await readImageAsset(assetId)).slice().buffer])));
-        this.pdf = new NotebookPdfRenderer(element<HTMLCanvasElement>('pdf-background'), readPdfAsset, error => { element('pdf-status').textContent = String(error); report(`PDF-Darstellung fehlgeschlagen: ${String(error)}`); });
+        this.pdf = new NotebookPdfRenderer(element<HTMLCanvasElement>('pdf-background'), readPdfAsset, error => { element('pdf-status').textContent = errorText(error); report(t().pdfRenderFailed(errorText(error))); });
         this.toolbar = new Toolbar(element('toolbar'), this.writingIds, true,
             preferences => { this.preference('toolbar-writing', JSON.stringify(preferences)); this.updateToolbar(); },
-            [{id: 'pen-presets', label: 'Farben & Strichdicken bearbeiten', icon: 'pen', run: () => this.penOptions()}]);
+            [{id: 'pen-presets', label: t().penPresetsEdit, icon: 'pen', run: () => this.penOptions()}]);
         const panels = new ResizeObserver(() => this.positionPanels());
         panels.observe(element('toolbar'));
         panels.observe(element('tools-panel'));
@@ -304,12 +306,12 @@ class Editor {
     private updateSelectionBar(): void {
         const text = this.pageText(this.selectedText), image = this.pageImage(this.selectedImage), strokes = this.selection.length ? this.selectionBounds() : null;
         if (this.textEditor.active || (!text && !image && !strokes)) { this.selectionBar.hide(); return; }
-        const copy = (run: () => void): SelectionBarAction => ({label: 'Kopieren', icon: 'copy', description: 'Auswahl kopieren (⌘C); mit ⌘V unter dem Zeiger einfügen.', run});
-        const cut = (run: () => void): SelectionBarAction => ({label: 'Ausschneiden', icon: 'cut', description: 'Auswahl ausschneiden (⌘X).', run});
-        const remove = (run: () => void): SelectionBarAction => ({label: 'Löschen', icon: 'trash', description: 'Auswahl löschen (⌫).', run});
+        const copy = (run: () => void): SelectionBarAction => ({label: t().copy, icon: 'copy', description: t().copyHint, run});
+        const cut = (run: () => void): SelectionBarAction => ({label: t().cut, icon: 'cut', description: t().cutHint, run});
+        const remove = (run: () => void): SelectionBarAction => ({label: t().delete, icon: 'trash', description: t().deleteSelectionHint, run});
         if (text) {
             this.selectionBar.show({left: text.x, top: text.y, right: text.x + text.width, bottom: text.y + textBoxLayout(text).height}, [
-                {label: 'Bearbeiten', icon: 'pen', description: 'Den Text bearbeiten (auch Doppeltipp oder Enter).', run: () => this.editText(text)},
+                {label: t().edit, icon: 'pen', description: t().editTextHint, run: () => this.editText(text)},
                 copy(() => this.copyText(false)), cut(() => this.copyText(true)), remove(() => this.deleteText())]);
         } else if (image) {
             this.selectionBar.show({left: image.x, top: image.y, right: image.x + image.width, bottom: image.y + image.height},
@@ -339,7 +341,7 @@ class Editor {
     private textTap(point: Point): void {
         const existing = textAt(this.current.texts ?? [], point);
         if (existing) { this.editText(existing); return; }
-        if ((this.current.texts?.length ?? 0) >= 50) { report('Höchstens 50 Textfelder pro Seite.'); return; }
+        if ((this.current.texts?.length ?? 0) >= 50) { report(t().textLimit(50)); return; }
         const size = TEXT_SIZES.includes(this.library.preferences['text-size'] as TextSize) ? this.library.preferences['text-size'] as TextSize : 'medium';
         const width = NEW_TEXT_WIDTH, line = textBoxLayout({text: 'x', size, code: false, width}).lineHeight;
         this.editText({id: createStrokeId(), x: Math.min(Math.max(0, point.x), this.pageSize.width - width), y: Math.max(0, point.y - line / 2),
@@ -425,7 +427,7 @@ class Editor {
     private pasteText(): void {
         const clipboard = this.textClipboard;
         if (!clipboard || !this.ready || this.busy || this.closing) return;
-        if ((this.current.texts?.length ?? 0) >= 50) { report('Höchstens 50 Textfelder pro Seite.'); return; }
+        if ((this.current.texts?.length ?? 0) >= 50) { report(t().textLimit(50)); return; }
         const pointer = this.pointerInView(), box = clipboard.text;
         const step = pointer ? 0 : clipboard.pageId === this.current.id ? 24 * ++clipboard.pastes : 0;
         const placed = pointer ? moveImage(box, pointer.x - box.width / 2 - box.x, pointer.y - box.y) : moveImage(box, step, step);
@@ -488,7 +490,7 @@ class Editor {
     private insertImage(file: Blob, at?: {x: number; y: number}): void {
         if (!this.persistent) return;
         this.run(async () => {
-            if ((this.current.images?.length ?? 0) >= MAX_PAGE_IMAGES) throw new Error(`Höchstens ${MAX_PAGE_IMAGES} Bilder pro Seite.`);
+            if ((this.current.images?.length ?? 0) >= MAX_PAGE_IMAGES) throw new Error(t().imageLimit(MAX_PAGE_IMAGES));
             const prepared = await prepareImage(file);
             const assetId = await storeImageAsset(prepared.bytes);
             let place = placeImage(prepared.width, prepared.height, this.renderer.visibleY, this.viewport.clientHeight / this.renderer.pixelsPerUnit);
@@ -528,7 +530,7 @@ class Editor {
     private pasteImage(): void {
         const clipboard = this.imageClipboard;
         if (!clipboard || !this.ready || this.busy || this.closing) return;
-        if ((this.current.images?.length ?? 0) >= MAX_PAGE_IMAGES) { report(`Höchstens ${MAX_PAGE_IMAGES} Bilder pro Seite.`); return; }
+        if ((this.current.images?.length ?? 0) >= MAX_PAGE_IMAGES) { report(t().imageLimit(MAX_PAGE_IMAGES)); return; }
         // Under the pointer when it is over the visible page; otherwise offset like strokes.
         const pointer = this.pointerInView(), image = clipboard.image;
         const step = pointer ? 0 : clipboard.pageId === this.current.id ? 24 * ++clipboard.pastes : 0;
@@ -622,7 +624,7 @@ class Editor {
         element<HTMLInputElement>('backup-file').addEventListener('change', event => {
             const field = event.currentTarget as HTMLInputElement, file = field.files?.[0]; field.value='';
             if (file) this.run(async () => {
-                if (file.size > 120_000_000) throw new Error('Die Sicherung darf höchstens 120 MB groß sein.');
+                if (file.size > 120_000_000) throw new Error(t().backupTooLarge);
                 await this.requireSaved();
                 const id = await restoreNotebook(new Uint8Array(await file.arrayBuffer()));
                 this.library = await loadLibrary(); await this.selectNotebook(id);
@@ -761,7 +763,7 @@ class Editor {
                 this.library = await loadLibrary();
                 const stored = this.library.preferences.notebookId, id = this.library.notebooks.find(book => book.id === stored)?.id ?? this.library.notebooks[0]?.id;
                 if (!id)
-                    throw new Error('Keine lokalen Notizbücher gefunden.');
+                    throw new Error(t().noNotebooks);
                 this.loaded = await loadNotebook(id);
             }
             const savedPositions = parse(this.library.preferences.positions);
@@ -807,8 +809,8 @@ class Editor {
             void this.resumeSharing(this.library.syncTargets ?? []);
         }
         catch (error) {
-            this.loadError = String(error);
-            report(`Laden fehlgeschlagen: ${String(error)}`);
+            this.loadError = errorText(error);
+            report(t().loadFailed(errorText(error)));
         }
         finally {
             this.busy = false;
@@ -826,14 +828,14 @@ class Editor {
                     if (key) this.storedKeys.set(publisherServer(target.server).origin,key);
                     if (this.closing) return;
                     if (this.modifiedTargets.has(target.notebookId)) continue;
-                    if (!key) {this.sharingStates.set(target.notebookId,{phase:'error',viewerUrl:null,detail:'Schlüssel benötigt: Unter Teilen den gespeicherten Schlüssel laden oder den Zugangsschlüssel eintragen. Die Mitschrift bleibt lokal gespeichert.'});continue;}
+                    if (!key) {this.sharingStates.set(target.notebookId,{phase:'error',viewerUrl:null,detail:t().keyNeeded});continue;}
                     const loaded = target.notebookId === this.notebook.id ? this.loaded : await loadNotebook(target.notebookId);
                     if (this.closing || this.modifiedTargets.has(target.notebookId)) continue;
                     this.serverKeys.set(publisherServer(target.server).origin,key);
                     this.enabledBooks.add(target.notebookId);this.sharingServers.set(target.notebookId,target.server);
                     this.publisherFor(loaded).start(target.server,key);
                 } catch(error) {
-                    this.sharingStates.set(target.notebookId,{phase:'error',viewerUrl:null,detail:`Synchronisation nicht gestartet: ${String(error)}`});
+                    this.sharingStates.set(target.notebookId,{phase:'error',viewerUrl:null,detail:t().syncNotStarted(errorText(error))});
                 }
             }
             if (!this.closing) this.attachPublisher();
@@ -861,7 +863,7 @@ class Editor {
         this.updateSharing();
     }
     private async requireSaved(): Promise<void> {
-        if (!await this.queue.flush()) throw new Error('Bitte zuerst die ausstehenden Änderungen lokal speichern.');
+        if (!await this.queue.flush()) throw new Error(t().saveFirstLocally);
     }
     /**
      * Export dialog for the current topic: a remembered folder per notebook, an
@@ -875,31 +877,31 @@ class Editor {
         const folderKey = `export-folder:${this.notebook.id}`, lastKey = `export-last:${topic.id}`;
         const last = pages.findIndex(page => page.id === this.library.preferences[lastKey]) + 1 || null;
         let folder = this.library.preferences[folderKey] || null;
-        const dialog = this.dialog('PDF exportieren'), form = document.createElement('form');
+        const dialog = this.dialog(t().exportPdf), form = document.createElement('form');
         form.className = 'export-form';
         const field = (text: string, input: HTMLElement): HTMLLabelElement => { const label = document.createElement('label'); label.textContent = text; label.append(input); return label; };
 
         const folderRow = document.createElement('div'), folderText = document.createElement('span'), chooseFolder = document.createElement('button');
         folderRow.className = 'export-folder';
-        chooseFolder.type = 'button'; chooseFolder.textContent = 'Ordner wählen …'; chooseFolder.dataset.action = 'export-folder';
-        chooseFolder.title = 'Ordner für die PDF-Exporte dieses Notizbuchs wählen, z. B. in Nextcloud. Er wird gemerkt.';
-        const showFolder = (): void => { folderText.textContent = folder ?? 'Noch kein Ordner gewählt'; folderText.title = folder ?? ''; };
+        chooseFolder.type = 'button'; chooseFolder.textContent = t().chooseFolder; chooseFolder.dataset.action = 'export-folder';
+        chooseFolder.title = t().chooseFolderHint;
+        const showFolder = (): void => { folderText.textContent = folder ?? t().noFolder; folderText.title = folder ?? ''; };
         const pickFolder = async (): Promise<boolean> => {
-            const chosen = await chooseExportFolder(folder);
+            const chosen = await chooseExportFolder(folder, t().chooseFolderTitle);
             if (!chosen) return false;
             folder = chosen; this.preference(folderKey, chosen); showFolder(); return true;
         };
-        chooseFolder.addEventListener('click', () => { void pickFolder().catch(error => { message.textContent = String(error); }); });
+        chooseFolder.addEventListener('click', () => { void pickFolder().catch(error => { message.textContent = errorText(error); }); });
         showFolder();
         folderRow.append(folderText, chooseFolder);
 
         const name = document.createElement('input');
         name.name = 'export-name'; name.required = true; name.maxLength = 204;
         name.value = exportFileName(this.notebook.title, topic.title, new Date());
-        name.title = 'Dateiname ohne „.pdf“. Vorgabe: Notizbuch_Thema-Datum.';
+        name.title = t().fileNameHint;
 
         const scope = document.createElement('fieldset'), legend = document.createElement('legend'), range = document.createElement('input');
-        legend.textContent = 'Seiten';
+        legend.textContent = t().pages;
         const choice = (value: string, text: string, help: string): HTMLInputElement => {
             const radio = document.createElement('input'), label = document.createElement('label');
             radio.type = 'radio'; radio.name = 'export-scope'; radio.value = value; radio.title = help;
@@ -907,44 +909,44 @@ class Editor {
             scope.append(label); return radio;
         };
         scope.append(legend);
-        const all = choice('all', `Alle Seiten (${pages.length})`, 'Alle Seiten des aktuellen Themas exportieren.'),
-            partial = choice('range', 'Bereich', 'Nur die Seiten im Eingabefeld exportieren.');
+        const all = choice('all', t().allPages(pages.length), t().allPagesHint),
+            partial = choice('range', t().range, t().rangeHint);
         partial.checked = true;
         range.name = 'export-range'; range.value = defaultExportRange(last, current);
-        range.title = 'Seiten des Themas, z. B. 2-5,7. Vorgabe: ab der Seite nach dem letzten Export bis zur aktuellen Seite.';
+        range.title = t().rangeFieldHint;
         range.addEventListener('focus', () => { partial.checked = true; });
         partial.parentElement!.append(range);
         const hint = document.createElement('p');
-        hint.textContent = `Aktuelle Seite: ${current} von ${pages.length}` + (last ? ` · zuletzt exportiert bis Seite ${last}` : '');
+        hint.textContent = t().currentPageOf(current, pages.length) + (last ? t().lastExported(last) : '');
         scope.append(hint);
 
         const message = document.createElement('p'); message.className = 'export-message'; message.setAttribute('role', 'status');
         const actions = document.createElement('div'), cancel = document.createElement('button'), submit = document.createElement('button');
         actions.className = 'dialog-actions';
-        cancel.type = 'button'; cancel.textContent = 'Schließen'; cancel.title = 'Export-Dialog schließen.'; cancel.addEventListener('click', () => dialog.close());
-        submit.type = 'submit'; submit.className = 'primary'; submit.textContent = 'Exportieren';
-        submit.title = 'Die gewählten Seiten als PDF in den Exportordner speichern.';
+        cancel.type = 'button'; cancel.textContent = t().close; cancel.title = t().exportCloseHint; cancel.addEventListener('click', () => dialog.close());
+        submit.type = 'submit'; submit.className = 'primary'; submit.textContent = t().exportStart;
+        submit.title = t().exportStartHint;
         actions.append(cancel, submit);
-        form.append(field('Ordner', folderRow), field('Dateiname (.pdf)', name), scope, message, actions);
+        form.append(field(t().folder, folderRow), field(t().fileName, name), scope, message, actions);
 
         form.addEventListener('submit', event => {
             event.preventDefault();
             const fileName = validExportFileName(name.value);
             const selected = all.checked ? pages.map((_, index) => index + 1) : parsePageRange(range.value, pages.length);
-            if (!fileName) { message.textContent = 'Ungültiger Dateiname: keine Zeichen wie / : ? * und nicht mit einem Punkt beginnen.'; return; }
-            if (!selected) { message.textContent = `Ungültiger Bereich. Beispiel: 2-5,7 (Seiten 1 bis ${pages.length}).`; return; }
-            if (this.busy) { message.textContent = 'Bitte kurz warten und erneut versuchen.'; return; }
+            if (!fileName) { message.textContent = t().invalidFileNameHint; return; }
+            if (!selected) { message.textContent = t().invalidRange(pages.length); return; }
+            if (this.busy) { message.textContent = t().waitAndRetry; return; }
             submit.disabled = true;
-            message.textContent = 'PDF wird erstellt …';
+            message.textContent = t().exportCreating;
             this.run(async () => {
                 try {
-                    if (!folder && !await pickFolder()) { message.textContent = 'Bitte einen Exportordner wählen.'; return; }
+                    if (!folder && !await pickFolder()) { message.textContent = t().chooseFolderFirst; return; }
                     const saved = await this.exportPdf({...topic, pages: selected.map(number => pages[number - 1]!)}, folder!, fileName);
-                    if (!saved) { message.textContent = 'Nicht gespeichert.'; return; }
+                    if (!saved) { message.textContent = t().notSaved; return; }
                     this.preference(lastKey, pages[selected.at(-1)! - 1]!.id);
-                    message.textContent = `Gespeichert: ${fileName}.pdf`;
+                    message.textContent = t().exportSaved(fileName);
                 } catch (error) {
-                    message.textContent = `Export fehlgeschlagen: ${String(error)}`;
+                    message.textContent = t().exportFailed(errorText(error));
                 } finally {
                     submit.disabled = false;
                 }
@@ -962,34 +964,34 @@ class Editor {
         const readFont = async (url: string): Promise<Uint8Array> => new Uint8Array(await (await fetch(url)).arrayBuffer());
         const pdf = await exportTopicPdf(topic, readPdfAsset, {readImage: readImageAsset, readFonts: async () => ({sans: await readFont(sansFontUrl), mono: await readFont(monoFontUrl)})});
         if (await exportPdfToFolder(folder, name, false, pdf) === 'saved') return true;
-        if (!await this.confirmDelete('Datei ersetzen?', `„${name}.pdf“ gibt es im Exportordner bereits.`, undefined, 'Ersetzen')) return false;
+        if (!await this.confirmDelete(t().replaceFile, t().fileExists(name), undefined, t().replace)) return false;
         return await exportPdfToFolder(folder, name, true, pdf) === 'saved';
     }
     private manage(): void {
-        const dialog=this.dialog('Notizbücher und Themen verwalten');
+        const dialog=this.dialog(t().manageTitle);
         const section=(heading:string,items:{id:string;title:string}[],book:string|null) => {
             const title=document.createElement('h3'); title.textContent=heading; dialog.append(title);
             for (const [index,item] of items.entries()) {
                 const row=document.createElement('div'); row.className='management-row';
                 const label=document.createElement('span');label.textContent=item.title; row.append(label);
-                row.append(button(`${item.title} umbenennen`,'pen',()=>this.askTitle('Umbenennen',item.title,name=>this.run(async()=>{
+                row.append(button(t().renameItem(item.title),'pen',()=>this.askTitle(t().rename,item.title,name=>this.run(async()=>{
                     await this.requireSaved(); await renameItem(book ?? item.id,item.id,name); await this.reloadMetadata(); this.manage();
-                }),'Speichern')));
+                }),t().save)));
                 for (const delta of [-1,1]) {
-                    const move=button(`${item.title} nach ${delta<0?'oben':'unten'}`,delta<0?'up':'down',()=>this.run(async()=>{
+                    const move=button(delta<0?t().moveUp(item.title):t().moveDown(item.title),delta<0?'up':'down',()=>this.run(async()=>{
                         await this.requireSaved(); const ids=items.map(item=>item.id); [ids[index],ids[index+delta]]=[ids[index+delta]!,ids[index]!];
                         await reorderItems(book,ids);await this.reloadMetadata();this.manage();
                     }));
                     move.disabled=index+delta<0||index+delta>=items.length; row.append(move);
                 }
-                const remove=button(`${item.title} löschen`,'trash',()=>book ? this.deleteTopicFlow(item.id,()=>this.manage()) : this.deleteNotebookFlow(item.id,()=>this.manage()),
-                    book ? 'Dieses Thema mit allen Seiten und Handschrift löschen.' : 'Dieses Notizbuch mit allen Themen löschen.');
+                const remove=button(t().deleteItem(item.title),'trash',()=>book ? this.deleteTopicFlow(item.id,()=>this.manage()) : this.deleteNotebookFlow(item.id,()=>this.manage()),
+                    book ? t().deleteTopicHint : t().deleteNotebookHint);
                 remove.classList.add('danger'); remove.disabled=items.length<=1; row.append(remove);
                 dialog.append(row);
             }
         };
-        section('Notizbücher',this.library.notebooks,null);
-        section(`Themen · ${this.notebook.title}`,this.notebook.topics,this.notebook.id);
+        section(t().notebooks,this.library.notebooks,null);
+        section(t().topicsOf(this.notebook.title),this.notebook.topics,this.notebook.id);
         dialog.showModal();
     }
     private async reloadMetadata(): Promise<void> {
@@ -1013,17 +1015,17 @@ class Editor {
         this.renderer.invalidate();
         this.updateToolbar();
         this.drawer();
-        element('pdf-status').textContent = page.background ? `${page.background.name} · Folie ${page.background.pageNumber}` : 'Kein PDF-Hintergrund';
-        void this.pdf.set(page.background).catch(error => report(`PDF konnte nicht geladen werden: ${String(error)}`));
+        element('pdf-status').textContent = page.background ? t().slide(page.background.name, page.background.pageNumber) : t().noBackground;
+        void this.pdf.set(page.background).catch(error => report(t().pdfLoadFailed(errorText(error))));
         this.preference('pageId', page.id);
         this.preference('notebookId', this.notebook.id);
         const topic = this.currentTopic();
         if (topic) this.preference(LAST_PAGES_KEY, JSON.stringify(rememberPage(parseLastPages(this.library.preferences[LAST_PAGES_KEY]), this.notebook.id, topic.id, page.id)));
     }
     private async selectPage(id: string): Promise<void> { if (!await this.queue.flush())
-        throw new Error('Bitte die ausstehenden Änderungen zuerst speichern.'); this.display(findPage(this.notebook, id)); this.publisher?.publish({ type: 'viewport', position: { pageId: id, y: this.positions[id] ?? 0 } }); }
+        throw new Error(t().saveFirst); this.display(findPage(this.notebook, id)); this.publisher?.publish({ type: 'viewport', position: { pageId: id, y: this.positions[id] ?? 0 } }); }
     private async selectNotebook(id: string): Promise<void> { if (!await this.queue.flush())
-        throw new Error('Bitte die ausstehenden Änderungen zuerst speichern.'); const loaded = await loadNotebook(id); this.loaded = loaded; this.attachPublisher();
+        throw new Error(t().saveFirst); const loaded = await loadNotebook(id); this.loaded = loaded; this.attachPublisher();
         this.display(resumePage(notebookPages(this.notebook), parseLastPages(this.library.preferences[LAST_PAGES_KEY]).notebooks[id])!); }
     private run(action: () => Promise<void>): void {
         if (this.busy || !this.ready || this.closing)
@@ -1036,10 +1038,10 @@ class Editor {
     }
     private async importPdf(file: File): Promise<void> {
         if (file.size > MAX_PDF_BYTES)
-            throw new Error(`Die PDF darf höchstens ${MAX_PDF_BYTES / 1_000_000} MB groß sein.`);
+            throw new Error(t().pdfTooLarge(MAX_PDF_BYTES / 1_000_000));
         if (!await this.queue.flush())
-            throw new Error('Bitte die ausstehenden Änderungen zuerst speichern.');
-        element('pdf-status').textContent = 'PDF wird geprüft …';
+            throw new Error(t().saveFirst);
+        element('pdf-status').textContent = t().pdfChecking;
         const bytes = new Uint8Array(await file.arrayBuffer()), document = await loadPdfDocument(bytes);
         const metadata: Omit<NonNullable<NotePage['background']>, 'assetId'>[] = [];
         try {
@@ -1100,8 +1102,8 @@ class Editor {
     }
     private shapeMenu(): void {
         this.input.finish();
-        openActionMenu(actionAnchor('shape'), 'Form wählen', SHAPE_KINDS.map(kind => ({
-            label: SHAPE_LABELS[kind], description: `${SHAPE_LABELS[kind]}: ${SHAPE_HINTS[kind]}`, icon: `shape-${kind}`, checked: kind === this.shapeKind, value: kind,
+        openActionMenu(actionAnchor('shape'), t().chooseShape, SHAPE_KINDS.map(kind => ({
+            label: shapeLabel(kind), description: t().shapeChoice(shapeLabel(kind), shapeHint(kind)), icon: `shape-${kind}`, checked: kind === this.shapeKind, value: kind,
             run: () => { this.shapeKind = kind; this.preference('shape-kind', kind); this.selectTool('shape'); },
         })));
     }
@@ -1109,10 +1111,10 @@ class Editor {
     private widthMenu(): void {
         this.input.finish();
         const marking = this.drawingTool === 'highlighter', widths = marking ? this.pen.markerWidths : this.pen.widths, current = marking ? this.pen.markerWidth : this.width;
-        const kind = marking ? 'Markerdicke' : 'Strichdicke';
+        const kind = marking ? t().markerWidth : t().strokeWidth;
         openActionMenu(actionAnchor('width'), kind, widths.map((width, index) => ({
-            label: `${kind} ${width.toLocaleString('de-DE')}`, strokeWidth: width, checked: width === current, value: String(index),
-            description: marking ? `Mit Markerdicke ${width.toLocaleString('de-DE')} weiter markieren.` : `Mit Strichdicke ${width.toLocaleString('de-DE')} weiterschreiben. Wählt gleichzeitig den Stift aus.`,
+            label: t().widthValue(kind, formatNumber(width)), strokeWidth: width, checked: width === current, value: String(index),
+            description: marking ? t().markerWidthChoice(formatNumber(width)) : t().penWidthChoice(formatNumber(width)),
             run: () => marking ? this.chooseMarker(this.pen.markerColor, width) : this.choosePen(this.color, width),
         })));
     }
@@ -1243,22 +1245,22 @@ class Editor {
             return true;
         }
         catch (error) {
-            this.preferenceError = String(error);
-            report(`Ansicht konnte nicht gespeichert werden: ${String(error)}`);
+            this.preferenceError = errorText(error);
+            report(t().viewSaveFailed(errorText(error)));
             return false;
         } })().finally(() => { this.preferenceTask = null; this.status(); });
         return this.preferenceTask;
     }
     private status(): void {
         const state = this.queue.state, error = this.loadError ?? state.error ?? this.preferenceError, writing = [...this.ink.strokes.values()].some(stroke => !stroke.complete) || this.erased.size > 0, status = element('save-status');
-        status.textContent = !this.persistent ? 'Browser-Vorschau · Nicht gespeichert' : this.loadError ? 'Seite konnte nicht geladen werden' : !this.ready ? 'Lokale Seite wird geladen …' : error ? `Nicht gespeichert · ${state.pending} ausstehend` : state.pending ? 'Wird lokal gespeichert …' : writing ? 'Aktueller Strich noch nicht gespeichert' : 'Lokal gespeichert';
+        status.textContent = !this.persistent ? t().previewNotSaved : this.loadError ? t().pageLoadFailed : !this.ready ? t().loadingPage : error ? t().notSavedPending(state.pending) : state.pending ? t().saving : writing ? t().strokePending : t().savedLocally;
         status.dataset.state = error ? 'error' : state.pending || writing ? 'pending' : 'ready';
-        element('stroke-count').textContent = `${this.ink.strokes.size} ${this.ink.strokes.size === 1 ? 'Strich' : 'Striche'}`;
+        element('stroke-count').textContent = t().strokes(this.ink.strokes.size);
         const retry = element<HTMLButtonElement>('storage-retry');
         retry.hidden = !error;
         retry.disabled = state.saving || this.busy;
         if (error)
-            report(`${this.loadError ? 'Laden' : 'Speichern'} fehlgeschlagen: ${error}`);
+            report(this.loadError ? t().loadFailed(errorText(error)) : t().saveFailed(errorText(error)));
         this.paper.dataset.tool = this.drawingTool;
         this.updateToolbar();
         this.updateSharing();
@@ -1267,13 +1269,13 @@ class Editor {
         if (!this.toolbar)
             return;
         const disabled = !this.ready || this.busy || this.closing;
-        const drawer = button('Notizbücher und Themen', 'drawer', () => this.togglePanel('drawer'));
-        drawer.title = 'Linke Leiste öffnen oder schließen: Notizbuch und Thema auswählen oder verwalten.';
+        const drawer = button(t().drawer, 'drawer', () => this.togglePanel('drawer'));
+        drawer.title = t().drawerHint;
         drawer.setAttribute('aria-controls', 'drawer');
         drawer.setAttribute('aria-expanded', String(!element('drawer').hidden));
         drawer.disabled = disabled;
-        const tools = button('Weitere Werkzeuge ein-/ausblenden', 'tools', () => this.togglePanel('tools-panel'));
-        tools.title = 'Obere Werkzeugleiste öffnen oder schließen: PDFs, Teilen, Sicherungen und Einstellungen.';
+        const tools = button(t().tools, 'tools', () => this.togglePanel('tools-panel'));
+        tools.title = t().toolsHint;
         tools.dataset.action = 'tools';
         tools.disabled = disabled;
         tools.setAttribute('aria-controls', 'tools-panel');
@@ -1283,117 +1285,164 @@ class Editor {
         const navigation = document.createElement('div');
         navigation.className = 'page-navigation';
         const pages = topic?.pages ?? [this.current], index = pages.findIndex(page => page.id === this.current.id);
-        const previous = button('Vorherige Seite', 'left', () => this.run(() => this.selectPage(pages[index - 1]!.id)));
+        const previous = button(t().previousPage, 'left', () => this.run(() => this.selectPage(pages[index - 1]!.id)));
         previous.disabled = disabled || index <= 0;
         const count = document.createElement('button');
         count.type = 'button';
         count.className = 'page-count';
         count.textContent = `${index + 1} / ${pages.length}`;
-        count.title = `${this.notebook.title} / ${topic?.title ?? 'Mitschrift'}. Seitenübersicht öffnen: Vorschau auswählen oder eine Seitennummer eingeben. Blättern auch mit ←/→ oder Bild auf/ab (Presenter).`;
-        count.setAttribute('aria-label', `Seite ${index + 1} von ${pages.length} in „${topic?.title ?? 'Mitschrift'}“, Miniaturen öffnen`);
+        count.title = t().pageCountHint(this.notebook.title, topic?.title ?? t().defaultTopic);
+        count.setAttribute('aria-label', t().pageCountLabel(index + 1, pages.length, topic?.title ?? t().defaultTopic));
         count.disabled = disabled;
         count.addEventListener('click', () => { this.input.finish(); this.pagePicker(pages, index); });
-        const next = button('Nächste Seite', 'right', () => this.run(() => this.selectPage(pages[index + 1]!.id)));
+        const next = button(t().nextPage, 'right', () => this.run(() => this.selectPage(pages[index + 1]!.id)));
         next.disabled = disabled || index >= pages.length - 1;
         navigation.append(previous, count, next);
         const indicator = document.createElement('span');
         indicator.className = 'save-indicator';
         indicator.dataset.state = element('save-status').dataset.state ?? 'ready';
-        indicator.title = element('save-status').textContent ?? 'Lokaler Speicherstatus';
+        indicator.title = element('save-status').textContent ?? t().localStatus;
         indicator.setAttribute('role', 'img');
         indicator.setAttribute('aria-label', indicator.title);
-        const connectionLabels = {off:'Nur lokal',connecting:'Verbinde …',live:'Live verbunden',reconnecting:'Verbindung unterbrochen · Verbinde erneut …',error:'Synchronisation benötigt Aufmerksamkeit'};
+        const connectionLabels = {off:t().connectionOff,connecting:t().connectionConnecting,live:t().connectionLive,reconnecting:t().connectionReconnecting,error:t().connectionError};
         const connectionLabel = this.sharingState.detail ?? connectionLabels[this.sharingState.phase];
-        const connection = button('Serververbindung und Teilen', 'cloud', () => this.openSharing(), `${connectionLabel} · Klicken öffnet die Verbindungseinstellungen.`);
+        const connection = button(t().connection, 'cloud', () => this.openSharing(), t().connectionHint(connectionLabel));
         connection.dataset.connection = this.sharingState.phase;
         connection.className = 'connection-indicator';
-        connection.setAttribute('aria-label', `Serververbindung: ${connectionLabel}`);
+        connection.setAttribute('aria-label', t().connectionLabel(connectionLabel));
         // A short word next to the dot, so the state does not rely on colour alone.
-        const connectionWords = {off:'Lokal',connecting:'Verbinde …',live:'Live',reconnecting:'Unterbrochen',error:'Fehler'};
+        const connectionWords = {off:t().connectionWordOff,connecting:t().connectionWordConnecting,live:t().connectionWordLive,reconnecting:t().connectionWordReconnecting,error:t().connectionWordError};
         const word = document.createElement('span');
         word.className = 'button-label connection-word';
         word.textContent = connectionWords[this.sharingState.phase];
         connection.append(word);
         connection.disabled = disabled || !this.persistent;
         const descriptions: Record<string, string> = {
-            undo: 'Letzte Änderung auf dieser Seite rückgängig machen (⌘/Strg+Z).',
-            redo: 'Zuletzt rückgängig gemachte Änderung wiederherstellen (⌘/Strg+Umschalt+Z).',
-            pen: 'Mit der gewählten Farbe und Dicke schreiben (Taste P).',
-            highlighter: 'Halbtransparent markieren, z. B. Text auf der Folie hervorheben (Taste H).',
-            lasso: 'Striche einkreisen und auswählen (Taste S). Rahmen ziehen verschiebt; ⌘C/⌘X/⌘V kopieren, ausschneiden, einfügen; Entf löscht; Esc hebt auf.',
-            laser: 'Laserpointer: zeigt beim Schreiben einen roten Punkt, der wieder verblasst – auch in der Browseransicht. Wird nicht gespeichert (Taste L).',
-            fullscreen: 'Vollbild für Beamer ein- oder ausschalten (Taste F).',
-            qr: 'Großen QR-Code mit dem Leselink zeigen, damit Studierende ihn vom Beamer abfotografieren können.',
-            settings: 'Selten benötigte Funktionen: Sicherungen, Verwaltung, Farben, Leiste und Stifttest.',
-            eraser: 'Berührte handschriftliche Striche vollständig entfernen. Der PDF-Hintergrund bleibt erhalten (Taste E).',
-            image: 'Ein Bild (PNG, JPEG, auch Screenshots) auf die aktuelle Seite setzen. Alternativ mit ⌘V einfügen oder aus dem Finder auf die Seite ziehen. Mit dem Lasso antippen zum Verschieben, Skalieren an den Ecken, ⌫ zum Löschen.',
-            'blank-page': 'Direkt nach der aktuellen Seite eine leere Schreibseite einfügen.',
-            zoom: 'Zoom: ganze Seite (⌘9), Fensterbreite (⌘0), Stufen (⌘+ und ⌘−) und Zoom fixieren.',
-            text: 'Textfeld: auf die Seite tippen und schreiben, ein Textfeld antippen zum Bearbeiten. Links mit https:// werden für Studierende anklickbar (Taste T).',
-            shape: `${SHAPE_LABELS[this.shapeKind]} zeichnen: ${SHAPE_HINTS[this.shapeKind]} Erneut tippen, um Rechteck, Kreis, Koordinatensystem oder Achsenkreuz zu wählen.`,
-            snap: 'Ecken, Mittelpunkte, Achsen und die Enden gerader Linien auf Rasterpunkte setzen. Ohne Raster auf der Seite gilt ein 5-mm-Raster.',
-            grid: 'Karo-, Linien- oder Punktraster für Notizbuch, Thema oder Seite einstellen. Nur für Sie sichtbar, nicht für Studierende und nicht im PDF-Export.',
-            share: 'Serververbindung einrichten und das gesamte Notizbuch über einen schreibgeschützten Browserlink teilen.',
-            export: 'Das aktuelle Thema mit PDF-Hintergründen und Handschrift als PDF speichern.',
-            backup: 'Das gesamte Notizbuch mit allen Themen, Seiten und PDFs als portable Sicherung speichern.',
-            'restore-backup': 'Eine Sicherung als zusätzliches Notizbuch öffnen. Vorhandene Notizbücher bleiben erhalten.',
-            diagnostics: 'Stiftgerät, Druck, Tasten und Eingabefrequenz prüfen.',
-            manage: 'Notizbücher und Themen umbenennen oder ihre Reihenfolge ändern.',
-            'pen-presets': 'Eigene Farben und Strichdicken hinzufügen, verändern oder aus den Favoriten entfernen.',
-            customize: 'Werkzeuge sortieren und zwischen sichtbarer Leiste und dem „…“-Menü verschieben.',
+            undo: t().undoHint,
+            redo: t().redoHint,
+            pen: t().penHint,
+            highlighter: t().highlighterHint,
+            lasso: t().lassoHint,
+            laser: t().laserHint,
+            fullscreen: t().fullscreenHint,
+            qr: t().qrHint,
+            settings: t().settingsHint,
+            eraser: t().eraserHint,
+            image: t().imageHint,
+            'blank-page': t().blankPageHint,
+            zoom: t().zoomHint,
+            text: t().textHint,
+            shape: t().shapeHint(shapeLabel(this.shapeKind), shapeHint(this.shapeKind)),
+            snap: t().snapHint,
+            grid: t().gridActionHint,
+            share: t().shareHint,
+            export: t().exportTopicHint,
+            backup: t().backupHint,
+            'restore-backup': t().restoreHint,
+            diagnostics: t().diagnosticsHint,
+            manage: t().manageActionHint,
+            'pen-presets': t().penPresetsHint,
+            customize: t().customizeHint,
+            language: t().languageHint,
         };
         const action = (id: string, label: string, name: string, run: () => void, extra: Partial<ToolbarAction> = {}): ToolbarAction => ({ id, label, description: descriptions[id], icon: name, run, disabled, group: writingActionGroup(id), ...extra });
         const marking = this.drawingTool === 'highlighter';
         this.toolbar.update([drawer, tools, navigation, indicator, connection], [
-            action('undo', 'Rückgängig', 'undo', () => this.undoRedo(false), {disabled: disabled || !this.history().canUndo}),
-            action('redo', 'Wiederholen', 'redo', () => this.undoRedo(true), {disabled: disabled || !this.history().canRedo}),
-            action('pen', 'Stift', 'pen', () => this.selectTool('pen'), {pressed: this.drawingTool === 'pen'}),
-            action('eraser', 'Ganze Striche radieren', 'eraser', () => this.selectTool('eraser'), {pressed: this.drawingTool === 'eraser'}),
-            action('highlighter', 'Textmarker', 'marker', () => this.selectTool('highlighter'), {pressed: this.drawingTool === 'highlighter'}),
-            action('lasso', 'Lasso', 'lasso', () => this.selectTool('lasso'), {pressed: this.drawingTool === 'lasso'}),
-            action('laser', 'Laserpointer', 'laser', () => this.selectTool('laser'), {pressed: this.drawingTool === 'laser'}),
+            action('undo', t().undo, 'undo', () => this.undoRedo(false), {disabled: disabled || !this.history().canUndo}),
+            action('redo', t().redo, 'redo', () => this.undoRedo(true), {disabled: disabled || !this.history().canRedo}),
+            action('pen', t().pen, 'pen', () => this.selectTool('pen'), {pressed: this.drawingTool === 'pen'}),
+            action('eraser', t().eraser, 'eraser', () => this.selectTool('eraser'), {pressed: this.drawingTool === 'eraser'}),
+            action('highlighter', t().highlighter, 'marker', () => this.selectTool('highlighter'), {pressed: this.drawingTool === 'highlighter'}),
+            action('lasso', t().lasso, 'lasso', () => this.selectTool('lasso'), {pressed: this.drawingTool === 'lasso'}),
+            action('laser', t().laser, 'laser', () => this.selectTool('laser'), {pressed: this.drawingTool === 'laser'}),
             this.blankPageAction(action),
-            action('grid', 'Raster', 'grid', () => this.gridDialog()),
-            action('text', 'Text', 'text', () => this.selectTool('text'), {pressed: this.drawingTool === 'text'}),
-            action('image', 'Bild einfügen', 'image', () => element<HTMLInputElement>('image-file').click(), { disabled: disabled || !this.persistent }),
-            action('shape', `Form: ${SHAPE_LABELS[this.shapeKind]}`, `shape-${this.shapeKind}`, () => { if (this.tool === 'shape') this.shapeMenu(); else this.selectTool('shape'); }, {pressed: this.drawingTool === 'shape', menu: () => this.shapeMenu()}),
-            action('snap', 'Am Raster einrasten', 'snap', () => this.toggleSnap(), {pressed: this.snap}),
+            action('grid', t().gridAction, 'grid', () => this.gridDialog()),
+            action('text', t().text, 'text', () => this.selectTool('text'), {pressed: this.drawingTool === 'text'}),
+            action('image', t().image, 'image', () => element<HTMLInputElement>('image-file').click(), { disabled: disabled || !this.persistent }),
+            action('shape', t().shape(shapeLabel(this.shapeKind)), `shape-${this.shapeKind}`, () => { if (this.tool === 'shape') this.shapeMenu(); else this.selectTool('shape'); }, {pressed: this.drawingTool === 'shape', menu: () => this.shapeMenu()}),
+            action('snap', t().snap, 'snap', () => this.toggleSnap(), {pressed: this.snap}),
             // While marking, the width button and the shared color slots show the marker presets.
-            action('width', `${marking ? 'Markerdicke' : 'Strichdicke'} ${(marking ? this.pen.markerWidth : this.width).toLocaleString('de-DE')}`, marking ? 'marker' : 'pen', () => this.widthMenu(),
-                {description: `${marking ? 'Markerdicke' : 'Strichdicke'} wählen. Die Favoriten bearbeiten Sie unter „Farben und Strichdicken“.`, strokeWidth: marking ? this.pen.markerWidth : this.width, menu: () => this.widthMenu()}),
-            ...(marking ? this.pen.markerColors.map((color, index) => action(`color-${index}`, `Markerfarbe ${color}`, 'marker',
-                () => this.chooseMarker(color, this.pen.markerWidth), {description: `Mit Markerfarbe ${color} weiter markieren.`, color, pressed: this.pen.markerColor === color}))
-                : this.pen.colors.map((color, index) => action(`color-${index}`, `Stiftfarbe ${color}`, 'pen',
-                () => this.choosePen(color, this.width), {description: `Mit Farbe ${color} weiterschreiben. Wählt gleichzeitig den Stift aus.`, color, pressed: this.color === color}))),
+            action('width', t().widthValue(marking ? t().markerWidth : t().strokeWidth, formatNumber(marking ? this.pen.markerWidth : this.width)), marking ? 'marker' : 'pen', () => this.widthMenu(),
+                {description: t().widthHint(marking ? t().markerWidth : t().strokeWidth), strokeWidth: marking ? this.pen.markerWidth : this.width, menu: () => this.widthMenu()}),
+            ...(marking ? this.pen.markerColors.map((color, index) => action(`color-${index}`, t().markerColor(color), 'marker',
+                () => this.chooseMarker(color, this.pen.markerWidth), {description: t().markerColorHint(color), color, pressed: this.pen.markerColor === color}))
+                : this.pen.colors.map((color, index) => action(`color-${index}`, t().penColor(color), 'pen',
+                () => this.choosePen(color, this.width), {description: t().penColorHint(color), color, pressed: this.color === color}))),
         ]);
         const settings = [
-            action('backup', 'Notizbuch sichern', 'backup', () => this.run(async()=>{await this.requireSaved();await backupNotebook(this.notebook.id);}), {disabled:disabled||!this.persistent}),
-            action('restore-backup', 'Sicherung als neues Notizbuch öffnen', 'restore', () => element<HTMLInputElement>('backup-file').click(), {disabled:disabled||!this.persistent}),
-            action('manage', 'Notizbücher und Themen verwalten', 'list-edit', () => this.manage()),
-            action('pen-presets', 'Farben und Strichdicken konfigurieren', 'pen', () => this.penOptions()),
-            action('customize', 'Schreibleiste anpassen', 'toolbar', () => this.toolbar.openCustomizer()),
-            action('diagnostics', 'Stifteingabe prüfen', 'diagnostic', () => { this.input.finish(); this.diagnostics.refresh(); element<HTMLDialogElement>('diagnostics-dialog').showModal(); this.paintObservation(); }),
+            action('backup', t().backup, 'backup', () => this.run(async()=>{await this.requireSaved();await backupNotebook(this.notebook.id);}), {disabled:disabled||!this.persistent}),
+            action('restore-backup', t().restore, 'restore', () => element<HTMLInputElement>('backup-file').click(), {disabled:disabled||!this.persistent}),
+            action('manage', t().manageAction, 'list-edit', () => this.manage()),
+            action('pen-presets', t().penPresets, 'pen', () => this.penOptions()),
+            action('customize', t().customize, 'toolbar', () => this.toolbar.openCustomizer()),
+            action('diagnostics', t().diagnostics, 'diagnostic', () => { this.input.finish(); this.diagnostics.refresh(); element<HTMLDialogElement>('diagnostics-dialog').showModal(); this.paintObservation(); }),
+            action('language', t().language(LANGUAGE_NAMES[currentLocale()]), 'language', () => this.languageDialog()),
         ];
         // The panel keeps lecture actions; rarely used administration opens a dialog.
         this.renderTools([
-            action('zoom', `Zoom: ${this.zoom.modeLabel}${this.zoom.locked ? ' (fixiert)' : ''}`, this.zoom.locked ? 'lock' : 'zoom', () => { this.input.finish(); this.zoomMenu(); }),
-            action('share', 'Notizbuch teilen', 'link', () => this.openSharing(), { pressed: this.sharing, disabled: disabled || !this.persistent }),
-            action('qr', 'QR-Code für Studierende zeigen', 'qr', () => this.showQr(), { disabled: !this.sharingState.viewerUrl }),
-            action('fullscreen', 'Vollbild', 'fullscreen', () => {void toggleFullscreen().catch(report);}, { disabled: !this.persistent }),
-            action('export', 'Aktuelles Thema als PDF exportieren', 'download', () => this.exportDialog(), {disabled:disabled||!this.persistent}),
-            action('settings', 'Verwaltung und Einstellungen', 'settings', () => this.settingsDialog(settings)),
+            action('zoom', t().zoom(this.zoom.modeLabel, this.zoom.locked), this.zoom.locked ? 'lock' : 'zoom', () => { this.input.finish(); this.zoomMenu(); }),
+            action('share', t().share, 'link', () => this.openSharing(), { pressed: this.sharing, disabled: disabled || !this.persistent }),
+            action('qr', t().qr, 'qr', () => this.showQr(), { disabled: !this.sharingState.viewerUrl }),
+            action('fullscreen', t().fullscreen, 'fullscreen', () => {void toggleFullscreen().catch(report);}, { disabled: !this.persistent }),
+            action('export', t().exportTopic, 'download', () => this.exportDialog(), {disabled:disabled||!this.persistent}),
+            action('settings', t().settings, 'settings', () => this.settingsDialog(settings)),
         ]);
     }
     private createBlankTopic(): void {
-        this.askTitle('Neues Thema', 'Neues Thema', name => this.run(async () => { if (!await this.queue.flush())
+        this.askTitle(t().newTopic, t().newTopic, name => this.run(async () => { if (!await this.queue.flush())
             throw new Error('Bitte zuerst speichern.'); const id = await createTopic(this.notebook.id, name, []); this.loaded = await loadNotebook(this.notebook.id); this.display(this.notebook.topics.find(topic => topic.id === id)!.pages[0]!); this.publisher?.refresh(); }));
     }
     private blankPageAction(action: (id: string, label: string, name: string, run: () => void, extra?: Partial<ToolbarAction>) => ToolbarAction): ToolbarAction {
-        return action('blank-page', 'Leere Seite danach einfügen', 'page-plus', () => this.run(async () => { if (!await this.queue.flush())
+        return action('blank-page', t().blankPage, 'page-plus', () => this.run(async () => { if (!await this.queue.flush())
             throw new Error('Bitte zuerst speichern.'); const id = await insertBlankPage(this.current.id); this.loaded = await loadNotebook(this.notebook.id); this.display(findPage(this.notebook, id)); this.publisher?.refresh(); }), { disabled: !this.ready || this.busy || this.closing || !this.persistent });
     }
+    /** Choose a language or follow macOS; a different language saves everything and reloads the interface. */
+    private languageDialog(): void {
+        const dialog = this.dialog(t().languageTitle), list = document.createElement('div');
+        list.className = 'settings-actions';
+        const saved = this.library.preferences[LANGUAGE_KEY], current: Locale | null = isLocale(saved) ? saved : null;
+        const choices: [Locale | null, string, string][] = [[null, t().languageAuto, t().languageAutoHint],
+            ...(Object.entries(LANGUAGE_NAMES) as [Locale, string][]).map(([locale, name]): [Locale, string, string] => [locale, name, t().languageChoiceHint])];
+        for (const [locale, label, description] of choices) {
+            const node = button(label, locale === current ? 'check' : 'empty', () => {
+                dialog.close();
+                this.preference(LANGUAGE_KEY, locale ?? '');
+                if (chooseLocale(locale, startup.languages) !== currentLocale()) void this.reloadForLanguage();
+                else this.updateToolbar();
+            }, description);
+            node.dataset.value = locale ?? 'auto';
+            node.setAttribute('aria-pressed', String(locale === current));
+            node.append(document.createTextNode(label));
+            list.append(node);
+        }
+        dialog.append(list);
+        dialog.showModal();
+    }
+    /** Like closing the app: finish input, save all edits and preferences, then reload in the new language. */
+    private async reloadForLanguage(): Promise<void> {
+        if (this.closing) return;
+        this.closing = true;
+        this.diagnostics.cancel();
+        this.input.finish();
+        this.status();
+        try {
+            if (this.structureTask) await this.structureTask;
+            if (!await this.queue.flush() || !await this.flushPreferences()) {
+                this.closing = false;
+                this.status();
+                report(t().languageNotSaved);
+                return;
+            }
+            location.reload();
+        }
+        catch (error) {
+            this.closing = false;
+            report(error);
+            this.status();
+        }
+    }
     private settingsDialog(actions: ToolbarAction[]): void {
-        const dialog = this.dialog('Verwaltung und Einstellungen'), list = document.createElement('div');
+        const dialog = this.dialog(t().settings), list = document.createElement('div');
         list.className = 'settings-actions';
         for (const action of actions) {
             const node = button(action.label, action.icon, () => { dialog.close(); action.run(); }, action.description);
@@ -1407,8 +1456,8 @@ class Editor {
     }
     private async copyViewerLink(): Promise<void> {
         const field = element<HTMLInputElement>('share-link');
-        try { await navigator.clipboard.writeText(field.value); element('share-copy-status').textContent = 'Link kopiert.'; }
-        catch { field.select(); element('share-copy-status').textContent = 'Link markiert – mit ⌘C kopieren.'; }
+        try { await navigator.clipboard.writeText(field.value); element('share-copy-status').textContent = t().linkCopied; }
+        catch { field.select(); element('share-copy-status').textContent = t().linkSelected; }
     }
     /** Large QR code for the projector; rendered on a canvas, no network access. */
     private showQr(): void {
@@ -1438,8 +1487,8 @@ class Editor {
     private renderTools(actions: ToolbarAction[]): void {
         const panel = element('tools-panel');
         panel.replaceChildren();
-        const labels: Record<string, string> = {share: 'Teilen', qr: 'QR-Code', fullscreen: 'Vollbild', export: 'PDF exportieren',
-            zoom: `${this.zoom.modeLabel}${this.zoom.locked ? ' · fixiert' : ''}`, settings: 'Einstellungen …'};
+        const labels: Record<string, string> = {share: t().shareShort, qr: t().qrShort, fullscreen: t().fullscreen, export: t().exportShort,
+            zoom: t().zoomShort(this.zoom.modeLabel, this.zoom.locked), settings: t().settingsShort};
         for (const action of actions) {
             const node = button(action.label, action.icon, () => {
                 this.input.finish(); panel.hidden = true; action.run(); this.updateToolbar();
@@ -1451,7 +1500,7 @@ class Editor {
             node.append(document.createTextNode(labels[action.id] ?? action.label));
             panel.append(node);
         }
-        panel.append(button('Werkzeugleiste schließen', 'close', () => this.togglePanel('tools-panel')));
+        panel.append(button(t().closeTools, 'close', () => this.togglePanel('tools-panel')));
         this.positionPanels();
     }
     private positionPanels(): void {
@@ -1492,12 +1541,12 @@ class Editor {
         const drawer = element('drawer');
         drawer.replaceChildren();
         const header = document.createElement('header');
-        header.textContent = 'Notizbücher';
-        header.append(button('Drawer schließen', 'close', () => this.togglePanel('drawer'), 'Die linke Notizbuch- und Themenleiste schließen.'));
+        header.textContent = t().notebooks;
+        header.append(button(t().closeDrawer, 'close', () => this.togglePanel('drawer'), t().closeDrawerHint));
         drawer.append(header);
         const select = document.createElement('select');
-        select.setAttribute('aria-label', 'Notizbuch auswählen');
-        select.title = 'Zu einem anderen lokal gespeicherten Notizbuch wechseln.';
+        select.setAttribute('aria-label', t().chooseNotebook);
+        select.title = t().chooseNotebookHint;
         for (const book of this.library.notebooks) {
             const option = document.createElement('option');
             option.value = book.id;
@@ -1511,17 +1560,17 @@ class Editor {
         header.addEventListener('contextmenu', event => this.notebookMenu(event, this.notebook.id));
         drawer.append(select);
         // Labelled like the topic creation at the bottom of the drawer.
-        const create = button('Neues Notizbuch', 'notebook-plus', () => this.createNotebookDialog(), 'Ein neues Notizbuch anlegen, zum Beispiel für eine weitere Veranstaltung.');
-        create.append(document.createTextNode('Neues Notizbuch'));
+        const create = button(t().newNotebook, 'notebook-plus', () => this.createNotebookDialog(), t().newNotebookHint);
+        create.append(document.createTextNode(t().newNotebook));
         create.disabled = !this.persistent || this.busy;
-        const manage = button('Notizbücher und Themen verwalten', 'list-edit', () => this.manage(), 'Notizbücher und Themen umbenennen, sortieren oder löschen.');
-        manage.append(document.createTextNode('Verwalten'));
+        const manage = button(t().manageAction, 'list-edit', () => this.manage(), t().manageHint);
+        manage.append(document.createTextNode(t().manage));
         manage.disabled = !this.persistent || this.busy;
         const operations=document.createElement('div');operations.className='drawer-operations';operations.append(create,manage);
         drawer.append(operations);
         const label = document.createElement('div');
         label.className = 'drawer-title';
-        label.textContent = 'Themen';
+        label.textContent = t().topics;
         drawer.append(label);
         // Topics can be dragged into a new order; a drag never also opens the topic.
         let drag: {id: string; pointer: number; y: number; moving: boolean; target: number} | null = null, suppressClick = false;
@@ -1532,7 +1581,7 @@ class Editor {
             nodes.push(node);
             node.type = 'button';
             node.className = 'topic-button';
-            node.title = `Thema „${topic.title}“ öffnen: ${topic.pages.length} Seiten. Öffnet die zuletzt angesehene Seite. Ziehen ändert die Reihenfolge, Rechtsklick zeigt weitere Aktionen.`;
+            node.title = t().openTopic(topic.title, topic.pages.length);
             node.addEventListener('contextmenu', event => this.topicMenu(event, topic.id));
             node.addEventListener('pointerdown', event => { if (event.button === 0 && !this.busy) drag = {id: topic.id, pointer: event.pointerId, y: event.clientY, moving: false, target: -1}; });
             node.addEventListener('pointermove', event => {
@@ -1564,11 +1613,11 @@ class Editor {
             drawer.append(node);
         }
         // New topics are created where topics are listed.
-        const blank = button('Neues Thema', 'blank', () => { drawer.hidden = true; this.createBlankTopic(); }, 'Ein neues Thema mit einer leeren Schreibseite im aktuellen Notizbuch anlegen.');
-        const pdf = button('Thema aus PDF', 'pdf', () => { drawer.hidden = true; element<HTMLInputElement>('pdf-file').click(); }, 'Ein mehrseitiges PDF als neues Thema einfügen. Jede PDF-Seite erhält eine eigene beschreibbare Seite.');
+        const blank = button(t().newTopic, 'blank', () => { drawer.hidden = true; this.createBlankTopic(); }, t().newTopicHint);
+        const pdf = button(t().topicFromPdf, 'pdf', () => { drawer.hidden = true; element<HTMLInputElement>('pdf-file').click(); }, t().topicFromPdfHint);
         const creation = document.createElement('div');
         creation.className = 'drawer-operations drawer-create';
-        for (const [node, label, id] of [[blank, 'Neues Thema', 'blank'], [pdf, 'Thema aus PDF', 'import']] as const) {
+        for (const [node, label, id] of [[blank, t().newTopic, 'blank'], [pdf, t().topicFromPdf, 'import']] as const) {
             node.append(document.createTextNode(label));
             node.dataset.action = id;
             node.disabled = !this.persistent || this.busy;
@@ -1609,29 +1658,29 @@ class Editor {
         const topic = this.notebook.topics.find(item => item.id === id);
         if (!topic) return;
         this.contextMenu(event, [
-            {label: 'Öffnen', icon: 'pdf', run: () => { element('drawer').hidden = true; this.run(() => this.selectPage(topic.pages[0]!.id)); }},
-            {label: 'Umbenennen …', icon: 'pen', run: () => this.askTitle('Thema umbenennen', topic.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, topic.id, name); await this.reloadMetadata(); }), 'Speichern')},
-            {label: 'Löschen …', icon: 'trash', danger: true, disabled: this.notebook.topics.length <= 1, run: () => this.deleteTopicFlow(topic.id)},
+            {label: t().open, icon: 'pdf', run: () => { element('drawer').hidden = true; this.run(() => this.selectPage(topic.pages[0]!.id)); }},
+            {label: t().renameMenu, icon: 'pen', run: () => this.askTitle(t().renameTopic, topic.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, topic.id, name); await this.reloadMetadata(); }), t().save)},
+            {label: t().deleteMenu, icon: 'trash', danger: true, disabled: this.notebook.topics.length <= 1, run: () => this.deleteTopicFlow(topic.id)},
         ]);
     }
     private notebookMenu(event: MouseEvent, id: string): void {
         const book = this.library.notebooks.find(item => item.id === id);
         if (!book) return;
         this.contextMenu(event, [
-            {label: 'Umbenennen …', icon: 'pen', run: () => this.askTitle('Notizbuch umbenennen', book.title, name => this.run(async () => { await this.requireSaved(); await renameItem(book.id, book.id, name); await this.reloadMetadata(); }), 'Speichern')},
-            {label: 'Neues Notizbuch …', icon: 'plus', run: () => this.createNotebookDialog()},
-            {label: 'Verwalten …', icon: 'list-edit', run: () => this.manage()},
-            {label: 'Löschen …', icon: 'trash', danger: true, disabled: this.library.notebooks.length <= 1, run: () => this.deleteNotebookFlow(book.id)},
+            {label: t().renameMenu, icon: 'pen', run: () => this.askTitle(t().renameNotebook, book.title, name => this.run(async () => { await this.requireSaved(); await renameItem(book.id, book.id, name); await this.reloadMetadata(); }), t().save)},
+            {label: t().newNotebookMenu, icon: 'plus', run: () => this.createNotebookDialog()},
+            {label: t().manageMenu, icon: 'list-edit', run: () => this.manage()},
+            {label: t().deleteMenu, icon: 'trash', danger: true, disabled: this.library.notebooks.length <= 1, run: () => this.deleteNotebookFlow(book.id)},
         ]);
     }
     /** Built-in confirmation (separate dialog, so an open management dialog stays). */
-    private confirmDelete(title: string, text: string, option?: {label: string; checked: boolean}, confirmLabel = 'Endgültig löschen'): Promise<{option: boolean} | null> {
+    private confirmDelete(title: string, text: string, option?: {label: string; checked: boolean}, confirmLabel = t().deleteForever): Promise<{option: boolean} | null> {
         this.input.finish();
         return new Promise(resolve => {
             const dialog = document.createElement('dialog'), header = document.createElement('header'), heading = document.createElement('h2'), message = document.createElement('p');
             heading.textContent = title; message.textContent = text;
             let result: {option: boolean} | null = null;
-            header.append(heading, button('Abbrechen', 'close', () => dialog.close()));
+            header.append(heading, button(t().cancel, 'close', () => dialog.close()));
             dialog.append(header, message);
             const checkbox = document.createElement('input');
             if (option) {
@@ -1640,7 +1689,7 @@ class Editor {
                 label.append(checkbox, document.createTextNode(option.label)); dialog.append(label);
             }
             const actions = document.createElement('div'); actions.className = 'dialog-actions';
-            const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Abbrechen'; cancel.addEventListener('click', () => dialog.close());
+            const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = t().cancel; cancel.addEventListener('click', () => dialog.close());
             const confirm = document.createElement('button'); confirm.type = 'button'; confirm.className = 'primary danger'; confirm.textContent = confirmLabel;
             confirm.addEventListener('click', () => { result = {option: option ? checkbox.checked : false}; dialog.close(); });
             actions.append(cancel, confirm); dialog.append(actions);
@@ -1650,11 +1699,10 @@ class Editor {
     }
     private deleteTopicFlow(id: string, after?: () => void): void {
         const topic = this.notebook.topics.find(item => item.id === id);
-        if (!topic || this.notebook.topics.length <= 1) { report('Ein Notizbuch braucht mindestens ein Thema.'); return; }
+        if (!topic || this.notebook.topics.length <= 1) { report(t().topicRequired); return; }
         const shared = this.enabledBooks.has(this.notebook.id);
-        void this.confirmDelete(`Thema „${topic.title}“ löschen?`,
-            `Alle ${topic.pages.length} Seiten dieses Themas mit ihrer Handschrift werden gelöscht. Das lässt sich nicht rückgängig machen.` +
-            (shared ? ' Auf dem Server verschwindet das Thema beim nächsten Abgleich ebenfalls.' : '')).then(answer => {
+        void this.confirmDelete(t().deleteTopicTitle(topic.title),
+            t().deleteTopicText(topic.pages.length) + (shared ? t().deleteTopicShared : '')).then(answer => {
             if (!answer) return;
             this.run(async () => {
                 await this.requireSaved();
@@ -1669,11 +1717,11 @@ class Editor {
     }
     private deleteNotebookFlow(id: string, after?: () => void): void {
         const book = this.library.notebooks.find(item => item.id === id);
-        if (!book || this.library.notebooks.length <= 1) { report('Das letzte Notizbuch kann nicht gelöscht werden.'); return; }
+        if (!book || this.library.notebooks.length <= 1) { report(t().lastNotebook); return; }
         const server = (this.library.syncTargets ?? []).find(target => target.notebookId === id)?.server ?? this.sharingServers.get(id);
-        void this.confirmDelete(`Notizbuch „${book.title}“ löschen?`,
-            'Alle Themen, Seiten und Handschrift dieses Notizbuchs werden auf diesem Mac gelöscht. Das lässt sich nicht rückgängig machen; eine vorherige Sicherung ist möglich unter Einstellungen → Notizbuch sichern.',
-            server ? {label: `Auch vom Server ${new URL(server).host} entfernen – die Leselinks der Studierenden funktionieren dann nicht mehr.`, checked: true} : undefined).then(answer => {
+        void this.confirmDelete(t().deleteNotebookTitle(book.title),
+            t().deleteNotebookText,
+            server ? {label: t().withdrawOption(new URL(server).host), checked: true} : undefined).then(answer => {
             if (!answer) return;
             this.run(async () => {
                 const wasCurrent = id === this.notebook.id;
@@ -1682,7 +1730,7 @@ class Editor {
                     // Withdraw first: afterwards the private secret is gone locally.
                     const key = this.serverKeys.get(publisherServer(server).origin) ?? await loadPublisherKey(server, true);
                     if (key) this.storedKeys.set(publisherServer(server).origin, key);
-                    if (!key) throw new Error('Zum Entfernen vom Server wird der Zugangsschlüssel benötigt. Bitte unter „Teilen“ eintragen oder die Option abwählen.');
+                    if (!key) throw new Error(t().withdrawNeedsKey);
                     await withdrawFromServer(server, key, wasCurrent ? this.loaded.secret : (await loadNotebook(id)).secret);
                 }
                 this.publishers.get(id)?.stop(); this.publishers.delete(id);
@@ -1697,12 +1745,12 @@ class Editor {
             });
         });
     }
-    private dialog(title: string): HTMLDialogElement { this.input.finish(); const dialog = element<HTMLDialogElement>('editor-dialog'); dialog.replaceChildren(); const header = document.createElement('header'), heading = document.createElement('h2'); heading.textContent = title; header.append(heading, button('Schließen', 'close', () => dialog.close())); dialog.append(header); return dialog; }
+    private dialog(title: string): HTMLDialogElement { this.input.finish(); const dialog = element<HTMLDialogElement>('editor-dialog'); dialog.replaceChildren(); const header = document.createElement('header'), heading = document.createElement('h2'); heading.textContent = title; header.append(heading, button(t().close, 'close', () => dialog.close())); dialog.append(header); return dialog; }
     /** New notebook: title and its default grid, preset with the grid chosen last. */
     private createNotebookDialog(): void {
         let grid = parseGrid(this.library.preferences[LAST_GRID_KEY]);
-        const fields = gridFields('Raster (nur für Sie sichtbar)', grid, null, next => { if (next) grid = next; });
-        this.askTitle('Notizbuch erstellen', 'Neue Veranstaltung', name => this.run(async () => {
+        const fields = gridFields(t().gridPrivate, grid, null, next => { if (next) grid = next; });
+        this.askTitle(t().createNotebook, t().newCourse, name => this.run(async () => {
             await this.requireSaved();
             const id = await createNotebook(name);
             this.library = await loadLibrary();
@@ -1710,7 +1758,7 @@ class Editor {
             this.preference(LAST_GRID_KEY, JSON.stringify(grid));
             this.preference(gridPreferenceKey(id), serializeNotebookGrid({default: grid, topics: {}, pages: {}}, [], []));
             await this.selectNotebook(id);
-        }), 'Erstellen', fields);
+        }), t().create, fields);
     }
     private currentTopic(): Topic | undefined { return this.notebook.topics.find(topic => topic.pages.some(page => page.id === this.current.id)); }
     private notebookGrid(): NotebookGrid { return parseNotebookGrid(this.library.preferences[gridPreferenceKey(this.notebook.id)]); }
@@ -1723,9 +1771,9 @@ class Editor {
     private gridDialog(): void {
         const topic = this.currentTopic();
         if (!topic) return;
-        const page = this.current, number = topic.pages.indexOf(page) + 1, dialog = this.dialog('Raster'), body = document.createElement('div');
+        const page = this.current, number = topic.pages.indexOf(page) + 1, dialog = this.dialog(t().grid), body = document.createElement('div');
         const hint = document.createElement('p');
-        hint.textContent = 'Das Raster ist nur für Sie sichtbar: nicht in der Browseransicht der Studierenden und nicht im PDF-Export.';
+        hint.textContent = t().gridHint;
         const save = (change: (grid: NotebookGrid) => void): void => {
             const grid = this.notebookGrid();
             change(grid);
@@ -1736,15 +1784,15 @@ class Editor {
         const render = (): void => {
             const grid = this.notebookGrid(), topicGrid = grid.topics[topic.id] ?? null;
             body.replaceChildren(
-                gridFields('Notizbuch (Standard)', grid.default, null, next => save(value => {
+                gridFields(t().gridNotebook, grid.default, null, next => save(value => {
                     if (!next) return;
                     value.default = next;
                     this.preference(LAST_GRID_KEY, JSON.stringify(next));
                 })),
-                gridFields(`Thema „${topic.title}“`, topicGrid, {label: 'Wie Notizbuch', grid: grid.default}, next => save(value => {
+                gridFields(t().gridTopic(topic.title), topicGrid, {label: t().gridLikeNotebook, grid: grid.default}, next => save(value => {
                     if (next) value.topics[topic.id] = next; else delete value.topics[topic.id];
                 })),
-                gridFields(`Seite ${number}`, grid.pages[page.id] ?? null, {label: 'Wie Thema', grid: topicGrid ?? grid.default}, next => save(value => {
+                gridFields(t().gridPage(number), grid.pages[page.id] ?? null, {label: t().gridLikeTopic, grid: topicGrid ?? grid.default}, next => save(value => {
                     if (next) value.pages[page.id] = next; else delete value.pages[page.id];
                 })));
         };
@@ -1752,12 +1800,12 @@ class Editor {
         dialog.append(hint, body);
         dialog.showModal();
     }
-    private askTitle(title: string, initial: string, accept: (title: string) => void, confirmation = 'Erstellen', extra: HTMLElement | null = null): void {
+    private askTitle(title: string, initial: string, accept: (title: string) => void, confirmation = t().create, extra: HTMLElement | null = null): void {
         const dialog = this.dialog(title), form = document.createElement('form'), label = document.createElement('label');
-        label.textContent = 'Titel';
+        label.textContent = t().title;
         const input = document.createElement('input');
         input.value = initial;
-        input.title = 'Titel für das Notizbuch oder Thema eingeben.';
+        input.title = t().titleHint;
         input.required = true;
         input.maxLength = 200;
         label.append(input);
@@ -1767,7 +1815,7 @@ class Editor {
         submit.type = 'submit';
         submit.className = 'primary';
         submit.textContent = confirmation;
-        submit.title = `${confirmation}: den eingegebenen Titel übernehmen.`;
+        submit.title = t().acceptTitle(confirmation);
         form.append(submit);
         form.addEventListener('submit', event => { event.preventDefault(); const name = input.value.trim(); if (!name)
             return; dialog.close(); accept(name); });
@@ -1776,7 +1824,7 @@ class Editor {
         input.select();
     }
     private penOptions(): void {
-        const dialog = this.dialog('Farben und Strichdicken');
+        const dialog = this.dialog(t().presetsTitle);
         penPresetsForm(dialog, this.pen, next => this.savePenPresets(next));
         dialog.showModal();
     }
@@ -1785,14 +1833,14 @@ class Editor {
         openZoomMenu(this.zoom, anchor, {shortcuts: true});
     }
     private pagePicker(pages: NotePage[], index: number): void {
-        const dialog = this.dialog('Seiten'), label = document.createElement('label');
-        label.textContent = `Seite (1–${pages.length})`;
+        const dialog = this.dialog(t().pages), label = document.createElement('label');
+        label.textContent = t().pageRange(pages.length);
         const jump = document.createElement('input');
         jump.type = 'number';
         jump.min = '1';
         jump.max = String(pages.length);
         jump.value = String(index + 1);
-        jump.title = 'Gewünschte Seitennummer eingeben und mit Enter öffnen.';
+        jump.title = t().pageJumpHint;
         label.append(jump);
         dialog.append(label);
         const go = () => { const number = Number(jump.value); if (Number.isInteger(number) && number >= 1 && number <= pages.length) {
@@ -1811,8 +1859,8 @@ class Editor {
             node.className = 'thumbnail';
             if (i === index)
                 node.setAttribute('aria-current', 'page');
-            node.setAttribute('aria-label', `Seite ${i + 1}`);
-            node.title = `Seite ${i + 1} öffnen.`;
+            node.setAttribute('aria-label', t().page(i + 1));
+            node.title = t().openPage(i + 1);
             const preview = document.createElement('canvas');
             previews.add(preview, page);
             node.append(preview, document.createTextNode(String(i + 1)));
@@ -1824,7 +1872,7 @@ class Editor {
     }
     private openSharing(): void {
         this.input.finish();
-        element('sharing-notebook').textContent = `${this.notebook.title} · Alle Themen`;
+        element('sharing-notebook').textContent = t().allTopics(this.notebook.title);
         element<HTMLDialogElement>('sharing-dialog').showModal();
         void this.fillPublisherKey();
     }
@@ -1842,7 +1890,7 @@ class Editor {
         } catch(error) {report(error);}
     }
     private updateSharing(): void {
-        const labels = { off: 'Nur lokal', connecting: 'Verbinde …', live: 'Live · Serverstand bestätigt', reconnecting: 'Verbindung unterbrochen · Verbinde erneut …', error: 'Synchronisation nicht verfügbar' };
+        const labels = { off: t().localOnly, connecting: t().connectionConnecting, live: t().shareLive, reconnecting: t().connectionReconnecting, error: t().shareUnavailable };
         element('share-status').textContent = this.sharingState.detail ?? labels[this.sharingState.phase];
         element('share-status').dataset.state = this.sharingState.phase;
         const link = element<HTMLAnchorElement>('viewer-link'), url = this.sharingState.viewerUrl;
@@ -1852,8 +1900,8 @@ class Editor {
             link.href = url;
             if (element<HTMLInputElement>('share-link').value !== url) { element<HTMLInputElement>('share-link').value = url; element('share-copy-status').textContent = ''; }
         }
-        element<HTMLButtonElement>('share-toggle').textContent = this.sharing ? 'Synchronisation anhalten' : 'Synchronisieren und live teilen';
-        element('share-toggle').title = this.sharing ? 'Weitere Übertragung anhalten. Der bereits bestätigte Serverstand bleibt über den Leselink erreichbar.' : 'Dieses Notizbuch mit dem eingestellten Server synchronisieren und den Browserlink bereitstellen.';
+        element<HTMLButtonElement>('share-toggle').textContent = this.sharing ? t().syncStop : t().syncStart;
+        element('share-toggle').title = this.sharing ? t().syncStopHint : t().syncStartHint;
         element<HTMLInputElement>('share-server').disabled = this.sharing;
         element<HTMLInputElement>('share-key').disabled = this.sharing;
         element<HTMLInputElement>('share-remember').disabled = this.sharing;
@@ -1873,13 +1921,13 @@ class Editor {
     private paintObservation(): void {
         const sample = this.latestInput;
         if (!sample) return;
-        element('device').textContent = `${sample.pointerType === 'pen' ? 'Stift' : sample.pointerType === 'mouse' ? 'Maus' : sample.pointerType} (${sample.source === 'appkit' ? 'AppKit' : 'Pointer Events'})`;
+        element('device').textContent = `${sample.pointerType === 'pen' ? t().devicePen : sample.pointerType === 'mouse' ? t().deviceMouse : sample.pointerType} (${sample.source === 'appkit' ? 'AppKit' : 'Pointer Events'})`;
         element<HTMLMeterElement>('pressure-meter').value = sample.pressure;
         element('pressure').textContent = sample.pressure.toFixed(3);
         element('pressure-range').textContent = Number.isFinite(this.minimum) ? `${this.minimum.toFixed(3)} – ${this.maximum.toFixed(3)}` : '—';
         element('event').textContent = sample.phase; element('buttons').textContent = `${sample.button} / ${sample.buttons}`;
         element('samples').textContent = String(sample.sampleCount);
-        element('input-note').textContent = sample.pointerType === 'pen' ? 'Druckvariation und Schreibgefühl manuell prüfen.' : 'Mauseingabe verwendet den festen Ersatzdruck 0,5.';
+        element('input-note').textContent = sample.pointerType === 'pen' ? t().penNote : t().mouseNote;
     }
     private async prepareClose(): Promise<void> {
         if (this.closing)
@@ -1906,10 +1954,10 @@ class Editor {
         }
     }
 }
-// Unexpected errors: a short German message for the user, details in the console.
+// Unexpected errors: a short message for the user, details in the console.
 function unexpected(detail: unknown): void {
     console.error(detail);
-    report('Unerwarteter Fehler. Falls die App nicht mehr reagiert, bitte neu starten.');
+    report(t().unexpected);
 }
 window.addEventListener('error', event => unexpected(event.error ?? event.message));
 window.addEventListener('unhandledrejection', event => unexpected(event.reason));

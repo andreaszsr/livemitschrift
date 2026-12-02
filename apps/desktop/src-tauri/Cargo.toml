@@ -28,5 +28,5 @@ keyring = { version = "=3.6.3", default-features = false, features = ["apple-nat
 security-framework = "=3.7.0"
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSProcessInfo"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSLocale", "NSArray", "NSString"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSEvent", "NSResponder", "NSView", "NSWindow", "block2", "objc2-core-foundation"] }

@@ -18,8 +18,8 @@ or browse on their own, and they need no account or app.
 
 > **Status:** usable, pre-1.0. The server is published as a container image;
 > there is no signed macOS download yet, so build the app from source (see
-> below). The browser viewer is available in German and English; the desktop
-> app is still **German only** (English is on the [roadmap](ROADMAP.md)).
+> below). The desktop app and the browser viewer are available in German and
+> English.
 
 ## Features
 
@@ -77,8 +77,8 @@ or browse on their own, and they need no account or app.
   - On phones, swipe changes pages.
   - A status badge shows Live, "lecturer offline" or "no connection".
   - The viewer reconnects automatically.
-  - German or English, chosen from the browser language; the “…” menu switches
-    between them.
+  - German or English, chosen from the browser language; the “…” menu offers
+    the choice.
   - Students can pin private text notes to any spot of a page. Notes stay in
     their browser only (no account, nothing sent to the server) and can be
     saved to and loaded from a file. The PDF download can include them as PDF

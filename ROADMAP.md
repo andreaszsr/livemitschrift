@@ -7,9 +7,8 @@ order is a rough priority, not a promise.
 
 - **Signed and notarized macOS download.** This needs an Apple Developer ID; see
   [releasing](docs/releasing.md). Until then, build the app from source.
-- **Translations.** The browser viewer is available in German and English. The
-  desktop app follows, including error messages from the Rust layer and the
-  server, which will send codes that the app translates.
+- **More languages.** The desktop app and the viewer are available in German
+  and English. Further languages need only another catalogue per package.
 - **Single sign-on for lecturers (OpenID Connect).**
   - Lecturers sign in on the server with their institutional account instead of
     receiving a personal key from an administrator.

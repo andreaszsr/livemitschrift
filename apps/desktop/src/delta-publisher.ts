@@ -2,6 +2,7 @@ import { MAX_BATCH_POINTS, MAX_SYNC_PAGE_BYTES, notebookPages, notebookStructure
 import type { Notebook, NotebookEvent, NotebookSnapshot, PageEdit, Point } from '@livemitschrift/core';
 import { accessError, publisherKey, publisherServer, uploadError } from './publisher-access.js';
 import type { SharingState } from './sharing-state.js';
+import { text as t } from './messages.js';
 
 class SyncProtocolError extends Error {}
 
@@ -87,7 +88,7 @@ export class DeltaPublisher {
     private fail(code: number, detail?: string): void {
         this.reset(); if (!this.enabled) return;
         if ([1008, 1009, 4009, 4401, 4403, 4413, 4426, 4429, 4503].includes(code)) {
-            this.state({phase: 'error', viewerUrl: this.viewerUrl, detail: accessError(code) ?? detail ?? 'Synchronisation abgelehnt; lokale Änderungen bleiben gespeichert.'}); return;
+            this.state({phase: 'error', viewerUrl: this.viewerUrl, detail: accessError(code) ?? detail ?? t().syncRejected}); return;
         }
         this.state({phase: 'reconnecting', viewerUrl: this.viewerUrl, detail});
         this.retryTimer = window.setTimeout(() => {void this.connect();}, Math.min(500 * 2 ** this.retries++, 5000));
@@ -95,7 +96,7 @@ export class DeltaPublisher {
     private wait(type: string, timeout = 30000): Promise<Record<string, unknown>> {
         if (this.waiters.has(type)) throw new Error('Duplicate protocol wait.');
         return new Promise((resolve, reject) => {
-            const timer = window.setTimeout(() => {this.waiters.delete(type); reject(new Error('Serverbestätigung ausgeblieben.'));}, timeout);
+            const timer = window.setTimeout(() => {this.waiters.delete(type); reject(new Error(t().serverNoConfirmation));}, timeout);
             this.waiters.set(type, {resolve, reject, timer});
         });
     }
@@ -139,13 +140,13 @@ export class DeltaPublisher {
         if (this.assets.has(asset)) return;
         const bytes = await (kind === 'pdf' ? this.readPdf(asset) : this.readImage(asset));
         if (generation !== this.generation) throw new Error('Connection replaced.');
-        const controller = this.controller!, label = kind === 'pdf' ? 'PDF' : 'Bild';
+        const controller = this.controller!, label = kind === 'pdf' ? t().assetPdf : t().assetImage;
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
             const response = await fetch(new URL(`/api/sync/${kind}/${asset}`, this.base!), {method: 'POST', redirect: 'error', headers: {Authorization: `Bearer ${this.secret}`, 'Content-Type': kind === 'pdf' ? 'application/pdf' : 'application/octet-stream', 'X-LiveMitschrift-Publisher-Key': this.key}, body: bytes.slice().buffer as ArrayBuffer, signal: controller.signal});
-            if (response.status === 404 && kind === 'image') throw new SyncProtocolError('Der Server unterstützt noch keine Bilder; bitte den Server auf Version 0.3 aktualisieren.');
+            if (response.status === 404 && kind === 'image') throw new SyncProtocolError(t().serverNoImages);
             if ([400, 401, 403, 410, 413].includes(response.status)) throw new SyncProtocolError(uploadError(response.status, label));
-            if (!response.ok) throw new Error(`${label}-Übertragung fehlgeschlagen (${response.status}).`);
+            if (!response.ok) throw new Error(t().uploadFailed(label, response.status));
             this.assets.add(asset);
         } finally {window.clearTimeout(timeout);}
     }
@@ -176,7 +177,7 @@ export class DeltaPublisher {
             socket.onerror = () => {if (this.socket === socket) this.fail(1006);};
             await authenticated;
             const resume = await this.request({type: 'hello', secret: this.secret, forceRecovery: this.forceRecovery, ...status}, 'resume');
-            if (!Number.isSafeInteger(resume.sequence) || (resume.sequence as number) < 0 || (resume.sequence as number) > status.sequence || typeof resume.sessionId !== 'string' || !/^[a-f0-9]{64}$/.test(resume.sessionId) || !Array.isArray(resume.assets) || resume.assets.length > 128 || !resume.assets.every(asset => typeof asset === 'string' && /^[a-f0-9]{64}$/.test(asset)) || typeof resume.recover !== 'boolean') throw new SyncProtocolError('Ungültiger Änderungsstand des Servers.');
+            if (!Number.isSafeInteger(resume.sequence) || (resume.sequence as number) < 0 || (resume.sequence as number) > status.sequence || typeof resume.sessionId !== 'string' || !/^[a-f0-9]{64}$/.test(resume.sessionId) || !Array.isArray(resume.assets) || resume.assets.length > 128 || !resume.assets.every(asset => typeof asset === 'string' && /^[a-f0-9]{64}$/.test(asset)) || typeof resume.recover !== 'boolean') throw new SyncProtocolError(t().serverInvalidState);
             this.assets = new Set(resume.assets as string[]);
             this.viewerUrl = new URL(`/notebook/${resume.sessionId}`, this.base).href;
             this.sequence = resume.sequence as number;
@@ -187,12 +188,12 @@ export class DeltaPublisher {
                 const position = this.snapshot().position, pages = notebookPages(checkpoint.notebook), page = pages.find(page => page.id === position.pageId);
                 this.enqueue({type: 'recover_begin', sequence: checkpoint.sequence, head: checkpoint.head, snapshot: {type: 'notebook', notebook: notebookStructure(checkpoint.notebook), position: page ? {...position, y: Math.min(position.y, page.height), focusY: null} : {pageId: pages[0]!.id, y: 0}}});
                 for (const page of pages) {
-                    if (new TextEncoder().encode(JSON.stringify(page)).length > MAX_SYNC_PAGE_BYTES) throw new SyncProtocolError('Eine Seite überschreitet die 64-MB-Grenze.');
+                    if (new TextEncoder().encode(JSON.stringify(page)).length > MAX_SYNC_PAGE_BYTES) throw new SyncProtocolError(t().pageTooLarge);
                     const staged = await this.request({type: 'recover_page', page}, 'page_staged');
-                    if (staged.pageId !== page.id) throw new SyncProtocolError('Unerwartete Seitenbestätigung.');
+                    if (staged.pageId !== page.id) throw new SyncProtocolError(t().unexpectedPageReply);
                 }
                 const ack = await this.request({type: 'recover_end'}, 'ack');
-                if (ack.sequence !== checkpoint.sequence) throw new SyncProtocolError('Unerwartete Wiederherstellungsbestätigung.');
+                if (ack.sequence !== checkpoint.sequence) throw new SyncProtocolError(t().unexpectedRecoveryReply);
                 this.sequence = checkpoint.sequence; this.forceRecovery = false;
             }
             // Only now may local operations covered by the server revision go.
@@ -225,7 +226,7 @@ export class DeltaPublisher {
                     await this.uploadImages(change.edit.insertImages.map(image => image.assetId), generation);
                 this.flushPoints();
                 const ack = await this.request({type: 'commit', ...next}, 'ack');
-                if (ack.sequence !== next.sequence) throw new SyncProtocolError('Unerwartete Änderungsbestätigung.');
+                if (ack.sequence !== next.sequence) throw new SyncProtocolError(t().unexpectedChangeReply);
                 await this.durable.acknowledge(next.sequence);
                 if (generation !== this.generation) return;
                 this.sequence = next.sequence;

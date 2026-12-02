@@ -1,8 +1,8 @@
 import { MAX_TEXT_LENGTH, TEXT_FONT_SIZE, TEXT_LINE_HEIGHT, TEXT_SIZES } from '@livemitschrift/core';
-import type { PageText, TextSize } from '@livemitschrift/core';
+import type { PageText } from '@livemitschrift/core';
+import { text as t, textSizeLabel } from './messages.js';
 
 const units = (value: number): string => `calc(100cqw * ${value / 1200})`;
-const SIZE_LABELS: Record<TextSize, string> = {small: 'Klein', medium: 'Mittel', large: 'Groß'};
 
 /**
  * Editing one text box: a textarea at the box position with the box's font,
@@ -31,16 +31,16 @@ export class TextEditor {
         field.rows = 1;
         field.maxLength = MAX_TEXT_LENGTH;
         field.spellcheck = false;
-        field.title = 'Text eingeben. Links mit https:// werden für Studierende anklickbar. Esc oder „Fertig“ beendet die Eingabe.';
-        field.setAttribute('aria-label', 'Text des Textfelds');
+        field.title = t().textFieldHint;
+        field.setAttribute('aria-label', t().textFieldLabel);
         field.addEventListener('input', () => this.fit());
         field.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); this.done(); } });
         bar.className = 'text-options';
         bar.setAttribute('role', 'toolbar');
-        bar.setAttribute('aria-label', 'Textfeld');
-        const sizes = TEXT_SIZES.map(size => this.button(SIZE_LABELS[size], `Schriftgröße ${SIZE_LABELS[size].toLowerCase()}.`, () => this.update({size})));
-        const code = this.button('Code', 'Code: Festbreitenschrift, Leerzeichen und Einrückung bleiben erhalten, keine Links.', () => this.update({code: !this.box!.code}));
-        const finish = this.button('Fertig', 'Eingabe beenden und das Textfeld speichern.', () => this.done());
+        bar.setAttribute('aria-label', t().textBox);
+        const sizes = TEXT_SIZES.map(size => this.button(textSizeLabel(size), t().textSize(textSizeLabel(size).toLowerCase()), () => this.update({size})));
+        const code = this.button(t().code, t().codeHint, () => this.update({code: !this.box!.code}));
+        const finish = this.button(t().done, t().doneHint, () => this.done());
         finish.classList.add('primary');
         bar.append(...sizes, code, finish);
         // Keep the textarea focused when a bar button is pressed.

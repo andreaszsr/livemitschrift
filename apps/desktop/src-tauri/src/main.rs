@@ -11,6 +11,7 @@ mod notebook_commands;
 mod file_commands;
 mod publisher_credentials;
 mod input_diagnostics;
+mod locale;
 #[cfg(all(feature = "storage-smoke-test", target_os = "macos"))]
 mod storage_smoke_test;
 #[cfg(all(feature = "workflow-smoke-test", target_os = "macos"))]
@@ -37,6 +38,7 @@ fn main() {
         .manage(persistence::Lifecycle::default())
         .invoke_handler(tauri::generate_handler![
             persistence::close_app,
+            locale::preferred_languages,
             persistence::toggle_fullscreen,
             browser::open_live_viewer,
             browser::open_link,

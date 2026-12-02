@@ -1,3 +1,5 @@
+import { text as t } from './messages.js';
+
 /**
  * PDF export choices for one topic. Page numbers are 1-based, as in the page
  * counter ("3 / 12"); one notebook page may still span several PDF pages.
@@ -54,7 +56,7 @@ function namePart(text: string): string {
  */
 export function exportFileName(notebook: string, topic: string, date: Date): string {
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    return [...`${day}_${namePart(topic) || 'Thema'}_${namePart(notebook) || 'Notizbuch'}`].slice(0, 200).join('');
+    return [...`${day}_${namePart(topic) || t().exportFallbackTopic}_${namePart(notebook) || t().exportFallbackNotebook}`].slice(0, 200).join('');
 }
 
 /** A user-entered file name without ".pdf", or null if it cannot be used as is. */
