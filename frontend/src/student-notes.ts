@@ -3,6 +3,8 @@
  * files the reader downloads; nothing here touches the network. Positions are
  * document coordinates of a notebook page (width 1200), never screen pixels.
  */
+import { text as t } from './messages.js';
+
 export interface StudentNote {
     id: string;
     pageId: string;
@@ -43,7 +45,7 @@ export function parseNotes(text: string): StudentNote[] {
     const value: unknown = JSON.parse(text);
     const list = Array.isArray(value) ? value
         : value && typeof value === 'object' && Array.isArray((value as {notes?: unknown}).notes) ? (value as {notes: unknown[]}).notes : null;
-    if (!list) throw new Error('Keine LiveMitschrift-Notizen.');
+    if (!list) throw new Error(t().notesInvalidFile);
     const notes = new Map<string, StudentNote>();
     for (const item of list) {
         if (!validNote(item)) continue;
@@ -105,14 +107,14 @@ export class NoteStore {
 
     /** Throws when the browser refuses to store (private mode, quota). */
     replace(notes: StudentNote[]): void {
-        if (!this.storage) throw new Error('Dieser Browser erlaubt keine lokale Speicherung.');
+        if (!this.storage) throw new Error(t().notesStorageUnavailable);
         this.storage.setItem(this.key, serializeNotes(notes));
         this.notes = [...notes];
     }
 
     save(note: StudentNote): void {
         const others = this.notes.filter(item => item.id !== note.id);
-        if (others.length === this.notes.length && others.length >= MAX_NOTES) throw new Error(`Höchstens ${MAX_NOTES} Notizen pro Notizbuch.`);
+        if (others.length === this.notes.length && others.length >= MAX_NOTES) throw new Error(t().notesLimit(MAX_NOTES));
         this.replace([...others, note]);
     }
 

@@ -22,6 +22,20 @@ NOTE = 'Privatnotiz-7f3a mit Link https://example.org/skript.'
 TEXT = 'Material zur Vorlesung über Integrale ∑ und ∫ unter https://example.org/material bitte vorher lesen.'
 
 
+def switch_language(browser):
+    """The German browser starts in German; choosing English in the language menu persists over a reload."""
+    assert browser.evaluate("document.documentElement.lang==='de'&&document.getElementById('export-heading').textContent==='Thema als PDF'")
+    browser.evaluate("document.querySelector('#toolbar .toolbar-more').click();true")
+    browser.wait("!!document.querySelector('.toolbar-menu:not([hidden]) [data-action=language]')")
+    browser.evaluate("document.querySelector('.toolbar-menu [data-action=language]').click();true")
+    browser.wait("!!document.querySelector('.action-menu [data-value=en]')&&document.querySelector('.action-menu [data-value=auto]').getAttribute('aria-checked')==='true'")
+    browser.evaluate("document.querySelector('.action-menu [data-value=en]').click();true")
+    browser.wait("document.documentElement.lang==='en'&&document.getElementById('connection')?.dataset.state==='waiting'")
+    assert browser.evaluate("document.getElementById('export-heading').textContent==='Topic as PDF'&&document.querySelector('#toolbar .button-label').textContent==='Follow live'&&document.querySelector('#toolbar [data-action=export]').getAttribute('aria-label')==='Export the current topic as PDF'")
+    browser.call('Page.reload')
+    browser.wait("document.documentElement.lang==='en'&&document.getElementById('connection')?.dataset.state==='waiting'")
+
+
 def student_notes(browser, base, identity):
     """Place a private note, reload, open it again; its text must never reach the network."""
     browser.evaluate("document.querySelector('#toolbar [data-action=note]').click();true")
@@ -186,7 +200,7 @@ def main():
                 chrome=subprocess.Popen([args.browser, '--headless=new', '--remote-debugging-port=0',
                     '--remote-debugging-address=127.0.0.1', f'--user-data-dir={profile}', '--no-first-run',
                     '--no-default-browser-check', '--disable-background-networking', '--disable-sync',
-                    '--disable-extensions', 'about:blank'], stdout=chrome_log, stderr=chrome_log)
+                    '--disable-extensions', '--lang=de-DE', '--accept-lang=de-DE', 'about:blank'], stdout=chrome_log, stderr=chrome_log)
                 active=profile/'DevToolsActivePort'; deadline=time.monotonic()+20
                 while not active.exists() and time.monotonic()<deadline:
                     if chrome.poll() is not None: raise RuntimeError('Headless Chrome exited.')
@@ -261,9 +275,10 @@ def main():
                     browser.wait("document.querySelectorAll('.notes-row').length===0&&!document.querySelector('.note-marker')")
                     browser.evaluate("document.getElementById('viewer-dialog').close();true")
                     assert 'Privatnotiz-7f3a' not in (directory/'server.log').read_text()
+                    switch_language(browser)
                     destination=ROOT/'output/pdf/student-browser-export.pdf'; destination.parent.mkdir(parents=True,exist_ok=True)
                     shutil.copyfile(file,destination)
-                    print('BROWSER_EXPORT_PASS actual four-page Chrome download, both PDF slides, a page image, a text box (Chrome widths match the metrics, PDF text and link) and long ink, unchanged navigation/Follow, no writer credentials; private note survives reload with a safe link, exports as a PDF comment, never reaches the network and is deleted from the overview; instructor disconnected.')
+                    print('BROWSER_EXPORT_PASS actual four-page Chrome download, both PDF slides, a page image, a text box (Chrome widths match the metrics, PDF text and link) and long ink, unchanged navigation/Follow, no writer credentials; private note survives reload with a safe link, exports as a PDF comment, never reaches the network and is deleted from the overview; the language switch to English persists; instructor disconnected.')
             finally:
                 stop(chrome); stop(server)
 

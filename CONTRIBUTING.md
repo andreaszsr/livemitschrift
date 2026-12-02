@@ -32,7 +32,7 @@ request, say which checks you ran.
   or upgrade unrelated code.
 - **Tests.** Add tests for logic that can be tested without hardware.
 - **Language.** Code, comments, docs and commit messages are in English. UI
-  strings are currently German; keep them consistent.
+  strings belong in the package's `messages.ts`, in German and English.
 - **Data and secrets.** Never commit credentials, `.env` files, databases or
   build output.
 - **Documentation.** Update the docs when behavior, commands or configuration

@@ -1,6 +1,7 @@
 import { textBoxLayout } from '@livemitschrift/core';
 import type { PageText, TextLayout } from '@livemitschrift/core';
 import { linkParts } from './links.js';
+import { text as t } from './messages.js';
 
 const units = (value: number): string => `calc(100cqw * ${value / 1200})`;
 
@@ -107,7 +108,7 @@ export class TextLayer {
             const anchor = document.createElement('a');
             anchor.href = link.href;
             anchor.textContent = text.slice(Math.max(link.start, cursor) - start, Math.min(link.end, end) - start);
-            anchor.title = `${link.href} öffnen.`;
+            anchor.title = t().openLink(link.href);
             anchor.target = '_blank'; anchor.rel = 'noopener noreferrer';
             if (this.openLink) anchor.addEventListener('click', event => { event.preventDefault(); this.openLink!(link.href); });
             row.append(anchor);

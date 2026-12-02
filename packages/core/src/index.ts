@@ -21,3 +21,4 @@ export * from "./page-extent.js";
 export type { FontMetrics } from "./text-metrics.js";
 export { MONO_METRICS, SANS_METRICS } from "./text-metrics.js";
 export * from "./links.js";
+export * from "./i18n.js";

@@ -3,6 +3,7 @@ import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib';
 import { HIGHLIGHTER_OPACITY, linkParts, measureText, notebookPdfPlacement, pressureWidth, textBoxLayout, textFontHasCharacter } from '@livemitschrift/core';
 import fontkit from '@pdf-lib/fontkit';
 import type { NotePage, Topic } from '@livemitschrift/core';
+import { text as t } from './messages.js';
 
 const A4 = [595.28, 841.89] as const;
 const MARGIN = 24;
@@ -49,7 +50,7 @@ function addNoteComment(result: PDFDocument, target: PDFPage, note: ExportNote):
     const annotation = result.context.obj({
         Type: 'Annot', Subtype: 'Text', Name: 'Comment', Open: false, F: 4,
         Rect: [place.x, place.y - NOTE_ICON, place.x + NOTE_ICON, place.y], C: [1, .85, .3],
-        T: PDFHexString.fromText(`Notiz ${note.number}`), Contents: PDFHexString.fromText(note.text),
+        T: PDFHexString.fromText(t().noteTitle(note.number)), Contents: PDFHexString.fromText(note.text),
         M: PDFString.fromDate(new Date(note.updated)),
     });
     target.node.addAnnot(result.context.register(annotation));
@@ -89,7 +90,7 @@ function wrap(font: PDFFont, text: string, size: number, width: number): string[
     return lines;
 }
 
-/** Text pages "Notizen zu Seite N" listing the numbered notes of one notebook page. */
+/** Text pages ("Notes on page N") listing the numbered notes of one notebook page. */
 function addNoteText(result: PDFDocument, font: PDFFont, bold: PDFFont, title: string, notes: ExportNote[]): void {
     const size = 10, leading = 14, width = A4[0] - 2 * MARGIN - 24;
     let target = result.addPage([...A4]), y = A4[1] - MARGIN - 16;
@@ -201,7 +202,7 @@ export async function exportTopicPdf(topic: Topic, readAsset: (id: string, pageN
     const contentHeight = (page: NotePage): number => Math.max(exportContentHeight(page),
         ...(options.notes?.byPage.get(page.id) ?? []).map(note => note.y + NOTE_ICON / SCALE));
     const count = topic.pages.reduce((total, page) => total + Math.ceil(contentHeight(page) / EXPORT_SLICE_HEIGHT), 0);
-    if (count > MAX_EXPORT_PAGES) throw new Error('Der Export umfasst mehr als 2000 Druckseiten. Bitte das Thema aufteilen.');
+    if (count > MAX_EXPORT_PAGES) throw new Error(t().exportTooLong);
     const result = await PDFDocument.create();
     result.setTitle(topic.title); result.setCreator('LiveMitschrift');
     const documents = new Map<string, PDFDocument>();
@@ -215,7 +216,7 @@ export async function exportTopicPdf(topic: Topic, readAsset: (id: string, pageN
         }
     let textFonts: TextFonts | null = null;
     if (topic.pages.some(page => page.texts?.length)) {
-        if (!options.readFonts) throw new Error('Die Schriften für Textfelder fehlen.');
+        if (!options.readFonts) throw new Error(t().exportFontsMissing);
         const files = await options.readFonts();
         result.registerFontkit(fontkit);
         // No kerning or ligatures: glyphs use their plain advances, as in the shared layout.
@@ -237,15 +238,15 @@ export async function exportTopicPdf(topic: Topic, readAsset: (id: string, pageN
             const original = source.getPage(options.pagewiseAssets ? 0 : background.pageNumber - 1), crop = original.getCropBox(), media = original.getMediaBox();
             const left = Math.max(crop.x, media.x), bottom = Math.max(crop.y, media.y);
             const right = Math.min(crop.x + crop.width, media.x + media.width), top = Math.min(crop.y + crop.height, media.y + media.height);
-            if (right <= left || top <= bottom) throw new Error('Ungültiger PDF-Seitenausschnitt.');
+            if (right <= left || top <= bottom) throw new Error(t().invalidCrop);
             rotation = ((original.getRotation().angle % 360) + 360) % 360;
-            if (![0, 90, 180, 270].includes(rotation)) throw new Error('Nicht unterstützte PDF-Seitendrehung.');
+            if (![0, 90, 180, 270].includes(rotation)) throw new Error(t().unsupportedRotation);
             // A truly blank source has no Contents; embedding an empty stream is valid.
             if (!original.node.Contents()) original.node.set(PDFName.of('Contents'), source.context.register(source.context.flateStream('')));
             embedded = await result.embedPage(original, { left, bottom, right, top });
             sourceWidth = right - left; sourceHeight = top - bottom;
             const unit = original.node.get(PDFName.of('UserUnit'));
-            if (unit instanceof PDFNumber && unit.asNumber() <= 0) throw new Error('Ungültige PDF-Skalierung.');
+            if (unit instanceof PDFNumber && unit.asNumber() <= 0) throw new Error(t().invalidScale);
         }
         for (let offset = 0, slice = 0; offset < contentHeight(page); offset += EXPORT_SLICE_HEIGHT, slice++) {
             const target = result.addPage([...A4]);
@@ -268,7 +269,7 @@ export async function exportTopicPdf(topic: Topic, readAsset: (id: string, pageN
                 if (options.notes?.comments) addNoteComment(result, target, note);
             }
         }
-        if (fonts && pageNotes.length) addNoteText(result, fonts.regular, fonts.bold, `${topic.title} · Notizen zu Seite ${pageIndex + 1}`, pageNotes);
+        if (fonts && pageNotes.length) addNoteText(result, fonts.regular, fonts.bold, t().notesForPage(topic.title, pageIndex + 1), pageNotes);
     }
     return result.save();
 }

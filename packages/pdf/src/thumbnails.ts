@@ -2,6 +2,7 @@ import { drawStroke, notebookPdfPlacement, textBoxLayout } from '@livemitschrift
 import type { NotePage } from '@livemitschrift/core';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { loadPdfDocument } from './index.js';
+import { text as t } from './messages.js';
 
 /** Render only visible previews, serially, with one PDF worker per open picker. */
 export class PageThumbnails {
@@ -33,7 +34,7 @@ export class PageThumbnails {
 
   add(canvas: HTMLCanvasElement, page: NotePage): void {
     canvas.width = canvas.height = 1;
-    canvas.title = 'Vorschau des oberen Seitenbereichs';
+    canvas.title = t().previewTop;
     this.pages.set(canvas, page);
     this.observer.observe(canvas);
   }
@@ -59,7 +60,7 @@ export class PageThumbnails {
         try { await this.render(canvas, this.pages.get(canvas)!); }
         catch {
           // A broken preview must not prevent navigation or the other previews.
-          if (!this.disposed) {canvas.dataset.previewReady = 'error'; canvas.title = 'Vorschau nicht verfügbar';}
+          if (!this.disposed) {canvas.dataset.previewReady = 'error'; canvas.title = t().previewUnavailable;}
         }
       }
     } finally {this.running = false;}

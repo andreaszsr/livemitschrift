@@ -1,6 +1,7 @@
 import { strokeWidthBar } from './action-menu.js';
 import {toolbarDrag} from './customizer-drag.js';
 import {movePinnedAction} from './toolbar-order.js';
+import { text as t } from './messages.js';
 import type {ToolbarDestination} from './toolbar-order.js';
 
 export const icons: Record<string, string> = {
@@ -55,6 +56,10 @@ export const icons: Record<string, string> = {
     toolbar: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M7 12h.01 M12 12h.01 M17 12h.01"/>',
     'note-list': '<path d="M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01"/>',
     cut: '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.1 16 18 4 M15.9 16 6 4"/>',
+    // Keeps menu labels aligned next to entries with a check mark.
+    empty: '',
+    // Language: a globe.
+    language: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18 M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9 M12 3c-2.5 2.5-3.8 5.5-3.8 9s1.3 6.5 3.8 9"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/>',
 };
 export function icon(name: string): string { return `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name] ?? icons.more}</svg>`; }
@@ -91,14 +96,15 @@ export interface ToolbarPreferences {
     y: number;
     pinned: string[];
 }
-export function toolbarPreferences(value: unknown, defaults: string[], floating: boolean): ToolbarPreferences {
+/** `known` lists every action that may be pinned; it includes actions that start in the "…" menu. */
+export function toolbarPreferences(value: unknown, defaults: string[], floating: boolean, known: string[] = defaults): ToolbarPreferences {
     if (!value || typeof value !== 'object')
         return { floating, vertical: false, x: 0, y: 0, pinned: [...defaults] };
     const input = value as Partial<ToolbarPreferences>;
     return { floating: typeof input.floating === 'boolean' ? input.floating : floating, vertical: input.vertical === true,
         x: typeof input.x === 'number' && Number.isFinite(input.x) ? Math.max(0, input.x) : 0,
         y: typeof input.y === 'number' && Number.isFinite(input.y) ? Math.max(0, input.y) : 0,
-        pinned: Array.isArray(input.pinned) ? [...new Set(input.pinned.filter(id => defaults.includes(id)))] : [...defaults] };
+        pinned: Array.isArray(input.pinned) ? [...new Set(input.pinned.filter(id => defaults.includes(id) || known.includes(id)))] : [...defaults] };
 }
 /** One row, with a user-selected action order and temporary responsive overflow. */
 export class Toolbar {
@@ -120,7 +126,7 @@ export class Toolbar {
     /** The current grip press moved the bar, so its click must not open the menu. */
     private dragged = false;
     readonly preferences: ToolbarPreferences;
-    constructor(readonly host: HTMLElement, private readonly defaults: string[], floating: boolean, private readonly changed: (preferences: ToolbarPreferences) => void, private readonly customizeActions: ToolbarAction[] = []) {
+    constructor(readonly host: HTMLElement, private readonly defaults: string[], floating: boolean, private readonly changed: (preferences: ToolbarPreferences) => void, private readonly customizeActions: ToolbarAction[] = [], private readonly known: string[] = defaults) {
         this.preferences = toolbarPreferences(null, defaults, floating);
         host.classList.add('toolbar-host');
         this.menu = document.createElement('div');
@@ -137,7 +143,7 @@ export class Toolbar {
         document.addEventListener('keydown', event => { if (event.key === 'Escape')
             this.menu.hidden = true; });
     }
-    configure(value: unknown): void { Object.assign(this.preferences, toolbarPreferences(value, this.defaults, this.preferences.floating)); this.render(); }
+    configure(value: unknown): void { Object.assign(this.preferences, toolbarPreferences(value, this.defaults, this.preferences.floating, this.known)); this.render(); }
     update(core: HTMLElement[], actions: ToolbarAction[]): void { this.core = core; this.actions = actions; this.render(); }
     /** Avoid an open top panel without overwriting the user's floating position. */
     setFloatingTopInset(height: number): void { this.floatingTopInset = Math.max(0, height); this.position(); }
@@ -186,10 +192,10 @@ export class Toolbar {
         // The grip moves a floating bar; a click on it (or Enter) opens the bar menu:
         // dock or float, reset the position, customize. A docked bar shows it too.
         const floating = this.preferences.floating;
-        const grip = button(floating ? 'Leiste verschieben oder Leistenmenü öffnen' : 'Leistenmenü öffnen', 'grip', () => {
+        const grip = button(floating ? t().gripFloating : t().gripDocked, 'grip', () => {
             if (this.dragged) { this.dragged = false; return; }
             this.openGripMenu(grip);
-        }, floating ? 'Ziehen verschiebt die Leiste, Klick öffnet das Leistenmenü (Andocken, Anpassen). Pfeiltasten bewegen, Pos1 setzt zurück.' : 'Leistenmenü: Leiste frei platzieren oder anpassen.');
+        }, floating ? t().gripFloatingHint : t().gripDockedHint);
         grip.className = 'toolbar-grip';
         grip.setAttribute('aria-haspopup', 'menu');
         this.host.append(grip);
@@ -239,7 +245,7 @@ export class Toolbar {
             strip.append(action);
         }
         this.host.append(strip);
-        const more = button('Weitere Aktionen und Leiste anpassen', 'more', () => this.openMenu(), 'Ausgeblendete Werkzeuge öffnen oder die Anordnung der Leiste ändern.');
+        const more = button(t().more, 'more', () => this.openMenu(), t().moreHint);
         more.className = 'toolbar-more';
         this.host.append(more);
         this.fit();
@@ -306,8 +312,8 @@ export class Toolbar {
                     this.menu.append(node);
             }
         }
-        const configure = button('Leiste anpassen', 'toolbar', () => { this.menu.hidden = true; this.openCustomizer(); });
-        configure.append(document.createTextNode('Leiste anpassen'));
+        const configure = button(t().customize, 'toolbar', () => { this.menu.hidden = true; this.openCustomizer(); });
+        configure.append(document.createTextNode(t().customize));
         this.menu.append(configure);
         const rect = this.host.getBoundingClientRect();
         this.menu.hidden = false;
@@ -327,12 +333,12 @@ export class Toolbar {
             this.menu.append(node);
         };
         if (this.preferences.floating) {
-            entry('Oben andocken', 'pin', 'Schreibleiste fest am oberen Fensterrand andocken.', () => this.toggleDock());
-            entry('Position zurücksetzen', 'move', 'Die schwebende Leiste zurück in die linke obere Ecke setzen.', () => {
+            entry(t().dockTop, 'pin', t().dockTopHint, () => this.toggleDock());
+            entry(t().resetPosition, 'move', t().resetPositionHint, () => {
                 this.preferences.x = 0; this.preferences.y = 0; this.position(); this.changed({ ...this.preferences, pinned: [...this.preferences.pinned] });
             });
-        } else entry('Frei platzieren', 'move', 'Schreibleiste lösen und am Griff frei auf der Schreibfläche platzieren.', () => this.toggleDock());
-        entry('Leiste anpassen', 'toolbar', 'Werkzeuge sortieren und zwischen Leiste und „…“-Menü verschieben.', () => this.openCustomizer());
+        } else entry(t().float, 'move', t().floatHint, () => this.toggleDock());
+        entry(t().customize, 'toolbar', t().customizeHint, () => this.openCustomizer());
         const rect = grip.getBoundingClientRect();
         this.menu.hidden = false;
         const left = this.vertical ? rect.right + 6 : rect.left, top = this.vertical ? rect.top : rect.bottom + 6;
@@ -344,11 +350,11 @@ export class Toolbar {
         this.customize.replaceChildren();
         const header = document.createElement('header');
         const heading = document.createElement('h2');
-        heading.textContent = 'Leiste anpassen';
-        header.append(heading, button('Schließen', 'close', () => this.customize.close()));
+        heading.textContent = t().customize;
+        header.append(heading, button(t().close, 'close', () => this.customize.close()));
         this.customize.append(header);
         const hint = document.createElement('p');
-        hint.textContent = 'Aktionen ziehen oder mit den Pfeilen verschieben. Bei wenig Platz landen angeheftete Aktionen vorübergehend im Menü.';
+        hint.textContent = t().customizeIntro;
         this.customize.append(hint);
         for (const action of this.customizeActions) {
             const node = button(action.label, action.icon, () => {this.customize.close(); action.run();});
@@ -361,7 +367,7 @@ export class Toolbar {
         for (const target of ['toolbar', 'menu'] as const) {
             const column = document.createElement('section');
             const title = document.createElement('h3');
-            title.textContent = target === 'toolbar' ? 'In der Leiste' : 'Im „…“-Menü';
+            title.textContent = target === 'toolbar' ? t().inToolbar : t().inMenu;
             column.append(title);
             const zone = document.createElement('div');
             zone.className = 'customizer-zone';
@@ -376,7 +382,7 @@ export class Toolbar {
                 row.dataset.id = id;
                 const label = document.createElement('span');
                 label.textContent = action.label;
-                const handle = button(`${action.label} ziehen`, 'grip', () => {}, 'Am Griff ziehen, um die Reihenfolge zu ändern oder das Werkzeug zwischen Leiste und Menü zu verschieben.');
+                const handle = button(t().drag(action.label), 'grip', () => {}, t().dragHint);
                 handle.className = 'customizer-grip';
                 row.append(handle, label);
                 const move = (destination: ToolbarDestination, before?: string) => {
@@ -386,11 +392,11 @@ export class Toolbar {
                 toolbarDrag(this.customize, handle, move);
                 if (target === 'toolbar')
                     for (const delta of [-1, 1]) {
-                        const node = button(`${action.label} ${delta < 0 ? 'nach vorne' : 'nach hinten'}`, delta < 0 ? 'up' : 'down', () => { const next = [...this.preferences.pinned]; [next[index], next[index + delta]] = [next[index + delta]!, next[index]!]; this.preferences.pinned = next; this.changed({ ...this.preferences, pinned: [...next] }); this.render(); this.openCustomizer(); });
+                        const node = button(delta < 0 ? t().moveForward(action.label) : t().moveBack(action.label), delta < 0 ? 'up' : 'down', () => { const next = [...this.preferences.pinned]; [next[index], next[index + delta]] = [next[index + delta]!, next[index]!]; this.preferences.pinned = next; this.changed({ ...this.preferences, pinned: [...next] }); this.render(); this.openCustomizer(); });
                         node.disabled = index + delta < 0 || index + delta >= ids.length;
                         row.append(node);
                     }
-                row.append(button(`${action.label} ${target === 'toolbar' ? 'ins Menü' : 'in die Leiste'}`, target === 'toolbar' ? 'right' : 'left', () => move(target === 'toolbar' ? 'menu' : 'toolbar')));
+                row.append(button(target === 'toolbar' ? t().moveToMenu(action.label) : t().moveToToolbar(action.label), target === 'toolbar' ? 'right' : 'left', () => move(target === 'toolbar' ? 'menu' : 'toolbar')));
                 zone.append(row);
             }
             column.append(zone);
@@ -399,8 +405,8 @@ export class Toolbar {
         this.customize.append(columns);
         const reset = document.createElement('button');
         reset.type = 'button';
-        reset.textContent = 'Standardanordnung';
-        reset.title = 'Reihenfolge und sichtbare Werkzeuge auf die Standardanordnung zurücksetzen. Eigene Farben und Dicken bleiben erhalten.';
+        reset.textContent = t().defaultLayout;
+        reset.title = t().defaultLayoutHint;
         reset.addEventListener('click', () => { this.preferences.pinned = [...this.defaults]; this.changed({ ...this.preferences, pinned: [...this.defaults] }); this.render(); this.openCustomizer(); });
         this.customize.append(reset);
         if (!this.customize.open)
@@ -413,6 +419,8 @@ export type { ActionMenuItem } from './action-menu.js';
 export { ViewportZoom, zoomPreferences, zoomAnchor, zoomScrollDelta, zoomStep, ZOOM_STEPS, openZoomMenu } from './zoom.js';
 export type { ZoomPreferences } from './zoom.js';
 export { linkParts, linkedText } from './links.js';
+export { localize } from './localize.js';
+export { uiCatalogs } from './messages.js';
 export type { TextPart } from './links.js';
 export { ImageLayer } from './image-layer.js';
 export { TextLayer } from './text-layer.js';

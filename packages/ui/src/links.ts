@@ -1,4 +1,5 @@
 import { linkParts } from '@livemitschrift/core';
+import { text as t } from './messages.js';
 export { linkParts } from '@livemitschrift/core';
 export type { TextPart } from '@livemitschrift/core';
 
@@ -8,7 +9,7 @@ export function linkedText(text: string): DocumentFragment {
     for (const part of linkParts(text)) {
         if (!part.href) { fragment.append(part.text); continue; }
         const link = document.createElement('a');
-        link.href = part.href; link.textContent = part.text; link.title = `${part.href} in einem neuen Tab öffnen.`;
+        link.href = part.href; link.textContent = part.text; link.title = t().openLinkInTab(part.href);
         link.target = '_blank'; link.rel = 'noopener noreferrer';
         fragment.append(link);
     }
