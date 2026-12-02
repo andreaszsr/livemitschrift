@@ -2,6 +2,8 @@
 use crate::storage_smoke_test::{evaluate,wait_for,TestResult};
 use std::{fs,path::{Path,PathBuf},thread,time::{Duration,Instant}};
 use tauri::{plugin::{Builder,TauriPlugin},Manager,Webview,WebviewUrl,WebviewWindow,WebviewWindowBuilder,Wry};
+/// WKWebView reports English as the browser language; the reader checks expect German.
+const READER_GERMAN: &str = "try{localStorage.setItem('livemitschrift-locale','de')}catch(_){}";
 
 fn click(webview:&Webview<Wry>,selector:&str)->TestResult<()>{
     evaluate(webview,&format!("(() => {{const node=document.querySelector({});if(!node||node.disabled)throw Error('Missing enabled control');node.click();return true;}})()",serde_json::to_string(selector)?)).map_err(|error|format!("Click {selector} failed: {error}"))?;
@@ -147,7 +149,7 @@ fn painted(webview:&Webview<Wry>,x:f64,y:f64,expected:bool)->TestResult<()>{
     wait_for(webview,&format!("(() => {{const c=document.getElementById('page'),p=document.getElementById('paper').getBoundingClientRect(),r=c.getBoundingClientRect(),s=p.width/1200;const x=({x}*s+p.left-r.left)*c.width/r.width,y=({y}*s+p.top-r.top)*c.height/r.height;if(x<0||y<0||x>=c.width||y>=c.height)return false;return (c.getContext('2d').getImageData(Math.floor(x),Math.floor(y),1,1).data[3]>0)==={expected};}})()"))
 }
 fn reader(webview:&Webview<Wry>,label:&str,url:&str,width:f64)->TestResult<WebviewWindow<Wry>>{
-    let reader=WebviewWindowBuilder::new(webview.app_handle(),label,WebviewUrl::External(url.parse()?)).title("LiveMitschrift · Workflow-Browser").inner_size(width,800.0).build()?;
+    let reader=WebviewWindowBuilder::new(webview.app_handle(),label,WebviewUrl::External(url.parse()?)).initialization_script(READER_GERMAN).title("LiveMitschrift · Workflow-Browser").inner_size(width,800.0).build()?;
     // macOS suspends PDF animation frames when another test window fully covers this one.
     reader.show()?;reader.set_focus()?;
     wait_for(reader.as_ref(),"document.getElementById('connection')?.textContent?.startsWith('Live verbunden')")?;pdf(reader.as_ref())?;control_help(reader.as_ref())?;Ok(reader)
@@ -187,13 +189,13 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     action(webview,"tools")?;
     wait_for(webview,"!document.querySelector('#tools-panel [data-action=import]')&&!document.querySelector('#tools-panel [data-action=blank]')&&!document.querySelector('#tools-panel [data-action=image]')")?;
     wait_for(webview,&format!("(() => {{const d=document.getElementById('drawer'),p=document.getElementById('tools-panel');return !d.hidden&&!p.hidden&&d.getBoundingClientRect().top>=p.getBoundingClientRect().bottom&&document.querySelector('#toolbar [aria-controls=drawer]').getAttribute('aria-expanded')==='true'&&Math.abs(document.getElementById('paper').getBoundingClientRect().top-{top})<1;}})()"))?;
-    click(webview,"#drawer [aria-label='Drawer schließen']")?;
+    click(webview,"#drawer [aria-label='Linke Leiste schließen']")?;
     wait_for(webview,"document.getElementById('drawer').hidden&&!document.getElementById('tools-panel').hidden")?;
     click(webview,"#toolbar [aria-controls=drawer]")?;
     wait_for(webview,"!document.getElementById('drawer').hidden&&!document.getElementById('tools-panel').hidden")?;
     action(webview,"tools")?;
     wait_for(webview,"!document.getElementById('drawer').hidden&&document.getElementById('tools-panel').hidden")?;
-    click(webview,"#drawer [aria-label='Drawer schließen']")?;
+    click(webview,"#drawer [aria-label='Linke Leiste schließen']")?;
     wait_for(webview,"document.getElementById('drawer').hidden&&getComputedStyle(document.body).getPropertyValue('--drawer-bar-inset')==='0px'")?;
     action(webview,"pen-presets")?;
     control_help(webview)?;
@@ -290,7 +292,7 @@ fn local(webview:&Webview<Wry>,directory:&Path)->TestResult<()>{
     wait_for(webview,"(() => {const d=document.getElementById('drawer'),p=document.getElementById('tools-panel');return !d.hidden&&!p.hidden&&d.getBoundingClientRect().top>=p.getBoundingClientRect().bottom;})()")?;
     click(webview,"#tools-panel [aria-label='Werkzeugleiste schließen']")?;
     wait_for(webview,"!document.getElementById('drawer').hidden&&document.getElementById('tools-panel').hidden")?;
-    click(webview,"#drawer [aria-label='Drawer schließen']")?;
+    click(webview,"#drawer [aria-label='Linke Leiste schließen']")?;
     // Configure the real shared toolbar through its accessible move buttons.
     click(webview,".toolbar-more")?;click(webview,".toolbar-menu [aria-label='Leiste anpassen']")?;
     click(webview,".customizer .customizer-row[data-id=width] button[aria-label$='ins Menü']")?;
@@ -582,7 +584,7 @@ fn sync_resume(webview:&Webview<Wry>,directory:&Path)->TestResult<()> {
     saved(webview,2)?;
     wait_for(webview,"document.getElementById('share-status').dataset.state==='live'")?;
     let url=evaluate(webview,"document.getElementById('viewer-link').href")?.as_str().ok_or("Missing read link")?.to_owned();
-    let reader=WebviewWindowBuilder::new(webview.app_handle(),"sync-brand-reader",WebviewUrl::External(url.parse()?)).title("LiveMitschrift · Browsertest").inner_size(900.0,800.0).build()?;
+    let reader=WebviewWindowBuilder::new(webview.app_handle(),"sync-brand-reader",WebviewUrl::External(url.parse()?)).initialization_script(READER_GERMAN).title("LiveMitschrift · Browsertest").inner_size(900.0,800.0).build()?;
     wait_for(reader.as_ref(),"document.querySelector('#toolbar .brand')?.textContent==='LiveMitschrift'&&document.title.includes('LiveMitschrift')")?;
     fs::write(directory.join("read-url"),url)?;
     println!("BRAND_PASS editor toolbar has no product name; HTTP viewer shows LiveMitschrift");

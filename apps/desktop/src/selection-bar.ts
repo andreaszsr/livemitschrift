@@ -1,4 +1,5 @@
 import { button } from '@livemitschrift/ui';
+import { text as t } from './messages.js';
 
 export interface SelectionBarAction {
   label: string;
@@ -22,7 +23,7 @@ export class SelectionBar {
   constructor(private readonly paper: HTMLElement) {
     this.root.className = 'selection-bar';
     this.root.setAttribute('role', 'toolbar');
-    this.root.setAttribute('aria-label', 'Auswahl');
+    this.root.setAttribute('aria-label', t().selection);
     this.root.hidden = true;
     // Keep the pen and the selection: a press on the bar must not start drawing or deselect.
     this.root.addEventListener('pointerdown', event => event.stopPropagation());

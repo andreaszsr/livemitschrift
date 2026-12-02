@@ -384,7 +384,7 @@ class PageStore:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM notebooks WHERE identity=?", (identity,)).fetchone():
-                raise ValueError("Das Notizbuch ist veröffentlicht.")
+                raise ValueError("The notebook is published.")
             for table in ("assets", "reservations"):
                 db.execute(f"DELETE FROM {table} WHERE identity=?", (identity,))
 

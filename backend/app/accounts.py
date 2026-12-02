@@ -35,7 +35,7 @@ def normalize_username(name: str) -> str:
     """SSO-style names are case-insensitive; a mail-style suffix is not part of the name."""
     username = name.strip().lower().split("@", 1)[0]
     if not USERNAME.fullmatch(username):
-        raise ValueError("Benutzername: 1–64 Zeichen a–z, 0–9, Punkt, Bindestrich, Unterstrich.")
+        raise ValueError("Username: 1–64 characters a–z, 0–9, dot, hyphen, underscore.")
     return username
 
 
@@ -78,10 +78,10 @@ class Accounts:
     def add_user(self, name: str, display_name: str | None = None, admin: bool = False) -> int:
         username = normalize_username(name)
         if username == BUILTIN_ADMIN:
-            raise ValueError("Der Name „admin“ ist für das eingebaute Konto reserviert.")
+            raise ValueError("The name \"admin\" is reserved for the built-in account.")
         with self.store.connect() as db:
             if db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
-                raise ValueError(f"Benutzer {username} existiert bereits.")
+                raise ValueError(f"User {username} already exists.")
             cursor = db.execute("INSERT INTO users(username,display_name,role,created) VALUES(?,?,?,?)",
                                 (username, (display_name or username)[:200], "admin" if admin else "lecturer", int(time.time())))
             return int(cursor.lastrowid)
@@ -90,7 +90,7 @@ class Accounts:
         with self.store.connect() as db:
             row = db.execute("SELECT id FROM users WHERE username=?", (normalize_username(name),)).fetchone()
         if not row:
-            raise ValueError(f"Unbekannter Benutzer {name}.")
+            raise ValueError(f"Unknown user {name}.")
         return row[0]
 
     def set_disabled(self, name: str, disabled: bool) -> None:
@@ -110,7 +110,7 @@ class Accounts:
         user = self.user_id(name)
         with self.store.connect() as db:
             if db.execute("UPDATE tokens SET revoked=1 WHERE id=? AND user_id=?", (token_id, user)).rowcount != 1:
-                raise ValueError("Unbekannter Schlüssel für diesen Benutzer.")
+                raise ValueError("Unknown key for this user.")
 
     def users(self) -> list[dict]:
         with self.store.connect() as db:
@@ -134,11 +134,11 @@ class Accounts:
 
     def transfer(self, identity_prefix: str, name: str) -> str:
         if not re.fullmatch(r"[a-f0-9]{8,64}", identity_prefix):
-            raise ValueError("Bitte mindestens 8 Zeichen der Notizbuch-Kennung angeben.")
+            raise ValueError("Please give at least 8 characters of the notebook identity.")
         user = self.user_id(name)
         with self.store.connect() as db:
             matches = [r[0] for r in db.execute("SELECT identity FROM notebooks WHERE identity LIKE ?", (identity_prefix + "%",))]
             if len(matches) != 1:
-                raise ValueError("Kennung nicht eindeutig oder unbekannt.")
+                raise ValueError("Identity is ambiguous or unknown.")
             db.execute("UPDATE notebooks SET owner_id=? WHERE identity=?", (user, matches[0]))
         return matches[0]

@@ -184,7 +184,7 @@ impl Database {
             return Err("Unknown notebook.".into());
         }
         if books <= 1 {
-            return Err("Das letzte Notizbuch kann nicht gelöscht werden.".into());
+            return Err("LM:last-notebook".into());
         }
         tx.execute("DELETE FROM applied_edits WHERE page_id IN (SELECT id FROM pages WHERE document_id=?1)", [book])?;
         tx.execute("DELETE FROM strokes WHERE page_id IN (SELECT id FROM pages WHERE document_id=?1)", [book])?;

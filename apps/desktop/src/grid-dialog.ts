@@ -1,7 +1,11 @@
 import { GRID_SPACINGS, GRID_STYLES } from './page-grid.js';
 import type { Grid, GridSpacing, GridStyle } from './page-grid.js';
+import { text as t } from './messages.js';
 
-const STYLE_LABELS: Record<GridStyle | 'none', string> = {none: 'Aus', squares: 'Karo', lines: 'Linien', dots: 'Punkte'};
+function styleLabel(style: GridStyle | 'none'): string {
+    const messages = t();
+    return {none: messages.gridOff, squares: messages.gridSquares, lines: messages.gridLines, dots: messages.gridDots}[style];
+}
 
 /**
  * Style and spacing selects for one scope. With `inherit`, an extra first
@@ -12,10 +16,10 @@ export function gridFields(label: string, value: Grid | null, inherit: {label: s
     fieldset.className = 'grid-fields';
     legend.textContent = label;
     const style = document.createElement('select'), spacing = document.createElement('select');
-    style.title = `Raster für ${label}: Karo, Linien, Punkte oder aus.`;
-    spacing.title = `Rasterabstand für ${label} in Millimetern (bezogen auf eine A4-breite Seite).`;
+    style.title = t().gridKindHint(label);
+    spacing.title = t().gridSpacingHint(label);
     if (inherit) style.append(new Option(`${inherit.label} (${describeGrid(inherit.grid)})`, 'inherit'));
-    for (const id of ['none', ...GRID_STYLES] as const) style.append(new Option(STYLE_LABELS[id], id));
+    for (const id of ['none', ...GRID_STYLES] as const) style.append(new Option(styleLabel(id), id));
     for (const mm of GRID_SPACINGS) spacing.append(new Option(`${mm} mm`, String(mm)));
     const shown = value ?? inherit?.grid ?? {style: 'none', spacing: 5};
     style.value = value ? value.style : inherit ? 'inherit' : shown.style;
@@ -33,5 +37,5 @@ export function gridFields(label: string, value: Grid | null, inherit: {label: s
 }
 
 export function describeGrid(grid: Grid): string {
-    return grid.style === 'none' ? 'aus' : `${STYLE_LABELS[grid.style]}, ${grid.spacing} mm`;
+    return grid.style === 'none' ? styleLabel('none').toLowerCase() : `${styleLabel(grid.style)}, ${grid.spacing} mm`;
 }

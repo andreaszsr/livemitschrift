@@ -200,9 +200,9 @@ impl Database {
             transaction.execute("UPDATE pages SET next_order=MAX(next_order,?1) WHERE id=?2",params![text.order+1,edit.page_id])?;
         }
         let texts:i64=transaction.query_row("SELECT count(*) FROM texts WHERE page_id=?1",[&edit.page_id],|r|r.get(0))?;
-        if texts as usize>MAX_PAGE_TEXTS{return Err(format!("Höchstens {MAX_PAGE_TEXTS} Textfelder pro Seite.").into());}
+        if texts as usize>MAX_PAGE_TEXTS{return Err(format!("LM:page-texts:{MAX_PAGE_TEXTS}").into());}
         let images:i64=transaction.query_row("SELECT count(*) FROM images WHERE page_id=?1",[&edit.page_id],|r|r.get(0))?;
-        if images as usize>MAX_PAGE_IMAGES{return Err(format!("Höchstens {MAX_PAGE_IMAGES} Bilder pro Seite.").into());}
+        if images as usize>MAX_PAGE_IMAGES{return Err(format!("LM:page-images:{MAX_PAGE_IMAGES}").into());}
         transaction.execute("UPDATE pages SET height=?1 WHERE id=?2",params![height,edit.page_id])?;
         transaction.execute("INSERT INTO applied_edits VALUES(?1,?2,?3)",params![edit.id,edit.page_id,digest])?;
         let notebook:String=transaction.query_row("SELECT document_id FROM pages WHERE id=?1",[&edit.page_id],|r|r.get(0))?;

@@ -1,4 +1,5 @@
 import { MAX_IMAGE_BYTES, MAX_IMAGE_SIDE } from '@livemitschrift/core';
+import { text as t } from './messages.js';
 
 export interface PreparedImage { bytes: Uint8Array; width: number; height: number }
 
@@ -16,7 +17,7 @@ export async function prepareImage(source: Blob): Promise<PreparedImage> {
     try {
         bitmap = await createImageBitmap(source, {imageOrientation: 'from-image'});
     } catch {
-        throw new Error('Das Bild kann nicht gelesen werden. Bitte als PNG oder JPEG speichern und erneut einfügen.');
+        throw new Error(t().imageUnreadable);
     }
     try {
         const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height));
@@ -24,13 +25,13 @@ export async function prepareImage(source: Blob): Promise<PreparedImage> {
         const canvas = document.createElement('canvas');
         canvas.width = width; canvas.height = height;
         const context = canvas.getContext('2d', {willReadFrequently: true});
-        if (!context) throw new Error('Das Bild kann nicht verarbeitet werden.');
+        if (!context) throw new Error(t().imageUnprocessable);
         context.drawImage(bitmap, 0, 0, width, height);
         // JPEG has no alpha channel; keep PNG only where transparency is visible.
         const transparent = source.type !== 'image/jpeg' && hasTransparency(context.getImageData(0, 0, width, height).data);
         let blob = await encode(canvas, transparent ? 'image/png' : 'image/jpeg');
         if (blob.size > MAX_IMAGE_BYTES && transparent) blob = await encode(canvas, 'image/jpeg');
-        if (blob.size > MAX_IMAGE_BYTES) throw new Error('Das Bild ist auch nach dem Verkleinern größer als 10 MB.');
+        if (blob.size > MAX_IMAGE_BYTES) throw new Error(t().imageTooLarge);
         return {bytes: new Uint8Array(await blob.arrayBuffer()), width, height};
     } finally {
         bitmap.close();
@@ -43,7 +44,7 @@ function hasTransparency(pixels: Uint8ClampedArray): boolean {
 }
 
 function encode(canvas: HTMLCanvasElement, type: 'image/png' | 'image/jpeg'): Promise<Blob> {
-    return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Das Bild kann nicht gespeichert werden.')), type, 0.85));
+    return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(t().imageUnsavable)), type, 0.85));
 }
 
 /** The first image file of a paste or drop, if any. */

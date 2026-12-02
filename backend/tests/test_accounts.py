@@ -203,7 +203,7 @@ def test_admin_lists_and_removes_unpublished_uploads_only(tmp_path, capsys):
         with sqlite3.connect(tmp_path / 'notebooks.sqlite3') as db:  # stored by an earlier release
             db.execute("INSERT INTO assets VALUES(?,?,?,'pdf')", ('e' * 64, 'f' * 64, b'old'))
         listed = run('uploads')
-        assert OTHER_IDENTITY in listed and 'mustermann' in listed and 'ohne Eigentümer' in listed and IDENTITY not in listed
+        assert OTHER_IDENTITY in listed and 'mustermann' in listed and '(no owner)' in listed and IDENTITY not in listed
         run('remove-uploads', OTHER_IDENTITY)
         run('remove-uploads', 'e' * 64)
         assert run('uploads') == ''
@@ -249,19 +249,19 @@ def test_usernames_are_normalized_and_validated():
 
 def test_admin_cli_manages_users_keys_and_ownership(tmp_path, capsys):
     run = lambda *args: users_cli(list(args), directory=tmp_path) or capsys.readouterr().out
-    assert 'Angelegt' in run('add', 'mustermann', '--name', 'Erika Mustermann')
+    assert 'Added' in run('add', 'mustermann', '--name', 'Erika Mustermann')
     with pytest.raises(SystemExit):
         run('add', 'admin')
     key = run('key-create', 'mustermann', '--label', 'MacBook').strip().splitlines()[-1]
     assert len(key) == 64 and Accounts(PageStore(tmp_path)).resolve(key).username == 'mustermann'
-    assert 'Schlüssel: 1' in run('list')
+    assert 'keys: 1' in run('list')
     assert 'MacBook' in run('keys', 'mustermann')
     run('key-revoke', 'mustermann', '1')
     assert Accounts(PageStore(tmp_path)).resolve(key) is None
-    assert 'WIDERRUFEN' in run('keys', 'mustermann')
+    assert 'REVOKED' in run('keys', 'mustermann')
     with TestClient(create_app(tmp_path)) as client:
         with publisher(client, TEST_KEY) as socket:
             publish(socket)
     assert 'admin' in run('notebooks')
-    assert 'gehört jetzt mustermann' in run('transfer', IDENTITY[:12], 'mustermann')
+    assert 'now belongs to mustermann' in run('transfer', IDENTITY[:12], 'mustermann')
     assert 'mustermann' in run('notebooks')
