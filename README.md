@@ -130,7 +130,10 @@ The [deployment guide](docs/deployment.md) covers:
 - host hardening;
 - backups and restore;
 - updates;
-- an optional script to start and stop the server on demand.
+- an optional script to start and stop the server on demand;
+- a fallback server for outages;
+- a VM behind an existing TLS proxy (nginx instead of Caddy, with `lmctl` to
+  switch off single features in an emergency).
 
 Run exactly one backend process; workers and replicas are not supported.
 

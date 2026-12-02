@@ -26,7 +26,7 @@ system does not support collaborative editing.
 | `apps/desktop` | Tauri v2 editor (TypeScript UI, Rust platform layer, AppKit tablet adapter, SQLite, outbox) |
 | `frontend` | Read-only browser viewer |
 | `backend` | FastAPI/WebSocket synchronization server with SQLite storage |
-| `deploy` | Docker Compose, Caddy HTTPS proxy and configuration templates |
+| `deploy` | Docker Compose with Caddy HTTPS proxy, configuration templates; `deploy/vm` for a VM behind an existing proxy (nginx, nftables, `lmctl`) |
 
 ### Desktop
 

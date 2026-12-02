@@ -26,6 +26,8 @@ and the macOS bundle both include the license file.
    - container vulnerability gate;
    - 50-reader HTTPS installation test.
 2. Versions match the tag. See [Workflows](#workflows).
+   If anything under `deploy/vm/` changed since the last release, run the
+   [VM deployment test](testing.md#vm-deployment-behind-a-proxy-macos-lima).
 3. Run the [isolated native checks](testing.md#isolated-native-checks-macos) and
    a short [manual pen check](testing.md#pen-input-wacom-or-another-tablet) on
    the final binary.

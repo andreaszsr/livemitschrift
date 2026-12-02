@@ -1,0 +1,264 @@
+#!/bin/bash
+# lmctl - first-response control for a LiveMitschrift VM (Debian 13). Run as root.
+#
+# Desired state = files in $STATE. Every command edits that state and calls
+# apply(), which re-renders and verifies everything. State survives reboots.
+set -uo pipefail
+umask 022
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+ETC=/etc/livemitschrift
+GEN=$ETC/generated
+STATE=/var/lib/livemitschrift/state
+LIB=/usr/local/lib/livemitschrift
+FEATURES="read live export pdf images publish"
+
+usage() { cat <<'U'
+lmctl status                        what is on/off, and whether reality matches
+lmctl disable FEATURE [REASON]      switch one feature off (running sessions are cut)
+lmctl enable  FEATURE
+lmctl maintenance on [REASON]       stop the backend, nginx serves the info page
+lmctl maintenance on-without-nginx [REASON]
+                                    same, but nginx is stopped and masked too;
+                                    a tiny Python server serves the info page
+lmctl maintenance off
+lmctl lockdown on|off               firewall: service port closed for everyone; SSH stays
+lmctl evidence [DIR]                collect logs/state/database copy (run BEFORE stopping)
+lmctl apply                         re-render everything from the current state
+
+FEATURE: publish  all writes (live publishing, uploads, withdrawals)
+         pdf      PDF upload and PDF page delivery (pypdf, pdf.js)
+         images   image upload and delivery
+         export   JSON page export used by "Thema als PDF"
+         live     reader WebSocket (the viewer needs it to show anything)
+         read     everything students use, including all of the above reads
+U
+}
+die() { echo "lmctl: $*" >&2; exit 1; }
+ERRORS=0
+err() { echo "ERROR: $*" >&2; ERRORS=$((ERRORS + 1)); }
+
+load_config() {
+    [[ -r $ETC/lm.conf ]] || die "$ETC/lm.conf missing"
+    # shellcheck source=/dev/null
+    source "$ETC/lm.conf"
+    [[ ${EOF_GUARD:-} == 1 ]] || die "lm.conf is incomplete"
+    [[ ${DOMAIN:-} =~ ^[A-Za-z0-9.-]+$ ]] || die "invalid DOMAIN"
+    [[ ${CONN_PER_IP:-} =~ ^[1-9][0-9]{0,3}$ ]] || die "invalid CONN_PER_IP"
+    local a
+    [[ -n ${PROXY_IPS:-} && -n ${ADMIN_NETS:-} ]] || die "PROXY_IPS and ADMIN_NETS must be set"
+    for a in $PROXY_IPS $ADMIN_NETS; do
+        [[ $a =~ ^[0-9a-fA-F.:]+(/[0-9]{1,3})?$ ]] || die "invalid address $a"
+    done
+}
+on() { [[ -e $STATE/$1 ]]; }
+# Replacements are quoted: bash >= 5.2 expands an unquoted "&" to the matched text.
+escape() { local s=$1; s=${s//&/"&amp;"}; s=${s//</"&lt;"}; s=${s//>/"&gt;"}; s=${s//\"/"&quot;"}; printf '%s' "$s"; }
+compose() { (cd /opt/livemitschrift && DOMAIN=$DOMAIN IMAGE=$IMAGE docker compose "$@"); }
+
+# ---- firewall ------------------------------------------------------------
+# $1 = addresses, $2 = rule tail; one rule per address, v4 or v6.
+rules() { local a; for a in $1; do if [[ $a == *:* ]]; then echo "        ip6 saddr $a $2"; else echo "        ip saddr $a $2"; fi; done; }
+render_firewall() {
+    cat <<N
+# Own table, never "flush ruleset": Docker keeps its rules in other tables.
+table inet livemitschrift
+delete table inet livemitschrift
+table inet livemitschrift {
+    chain service {
+$(if on lockdown; then echo "        drop"; else rules "$PROXY_IPS" accept; echo "        drop"; fi)
+    }
+    chain input {
+        type filter hook input priority -10; policy drop;
+        iif lo accept
+$(rules "$ADMIN_NETS" "tcp dport 22 accept")
+        # Before "established": a lockdown also cuts connections that already exist.
+        tcp dport { 80, 443 } jump service
+        ct state established,related accept
+        ct state invalid drop
+        icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
+        meta l4proto ipv6-icmp accept
+        udp dport { 68, 546 } accept
+    }
+    chain forward {
+        type filter hook forward priority -10; policy accept;
+        # Containers are reachable from this host only, and have no egress.
+        ip daddr 172.30.81.0/24 drop
+        ip saddr 172.30.81.0/24 drop
+    }
+}
+N
+}
+firewall_load() {
+    mkdir -p "$GEN"
+    render_firewall > "$GEN/firewall.nft.new" || return 1
+    nft -c -f "$GEN/firewall.nft.new" || return 1
+    nft -f "$GEN/firewall.nft.new" || return 1
+    mv "$GEN/firewall.nft.new" "$GEN/firewall.nft"
+}
+
+# ---- rendering -------------------------------------------------------------
+classes() {
+    case $1 in
+        publish) echo publish pdf-put image-put withdraw ;;
+        pdf)     echo pdf-get pdf-put ;;
+        images)  echo image-get image-put ;;
+        export)  echo export ;;
+        live)    echo live ;;
+        read)    echo read live export pdf-get image-get ;;
+    esac
+}
+render_nginx() {
+    local f c text realip=''
+    if on maintenance; then
+        echo 'default 1;'
+    else
+        echo 'default 0;'
+        for f in $FEATURES; do on "off.$f" && for c in $(classes "$f"); do echo "$c 1;"; done; done | sort -u
+    fi > "$GEN/switches.map"
+    for f in $PROXY_IPS; do realip+="    set_real_ip_from $f;"$'\n'; done
+    text=$(<"$LIB/nginx-site.conf.in")
+    local six='' six_default=''
+    # "listen [::]" makes nginx fail where IPv6 is disabled in the kernel.
+    if [[ -e /proc/net/if_inet6 ]]; then six='    listen [::]:443 ssl;'; six_default='    listen [::]:443 ssl default_server;'; fi
+    text=${text//@LISTEN6_DEFAULT@/$six_default}; text=${text//@LISTEN6@/$six}
+    text=${text//@DOMAIN@/$DOMAIN}; text=${text//@CONN_PER_IP@/$CONN_PER_IP}; text=${text//@REAL_IP@/$realip}
+    printf '%s\n' "$text" > /etc/nginx/sites-available/livemitschrift
+    ln -sfn ../sites-available/livemitschrift /etc/nginx/sites-enabled/livemitschrift
+}
+render_info() {
+    local text reason='Der Dienst wird gerade gewartet.' since
+    [[ -s $STATE/reason ]] && reason=$(<"$STATE/reason")
+    since=$(date -r "$STATE/reason" '+%d.%m.%Y, %H:%M Uhr' 2>/dev/null || date '+%d.%m.%Y, %H:%M Uhr')
+    text=$(<"$LIB/info.html.in")
+    text=${text//@REASON@/"$(escape "$reason")"}; text=${text//@SINCE@/"$(escape "$since")"}; text=${text//@CONTACT@/"$(escape "$CONTACT")"}
+    printf '%s\n' "$text" > "$GEN/info.html"
+}
+
+# ---- apply + verify ----------------------------------------------------------
+# Each step runs even if an earlier one failed: a broken nginx configuration must
+# not prevent the firewall or backend from being shut.
+apply() {
+    mkdir -p "$GEN" "$STATE"
+    firewall_load || err "firewall could not be loaded"
+    render_info || err "info page not rendered"
+    render_nginx || err "nginx configuration not rendered"
+    if on no-nginx; then
+        systemctl mask --now nginx.service >/dev/null 2>&1 || err "nginx could not be stopped"
+        systemctl enable livemitschrift-infopage.service >/dev/null 2>&1
+        systemctl restart livemitschrift-infopage.service || err "emergency info page did not start"
+    else
+        systemctl disable --now livemitschrift-infopage.service >/dev/null 2>&1
+        systemctl unmask nginx.service >/dev/null 2>&1
+        systemctl enable nginx.service >/dev/null 2>&1
+        if nginx -t >/dev/null 2>&1; then
+            systemctl reload-or-restart nginx.service || err "nginx did not (re)start"
+        else
+            nginx -t; err "nginx configuration invalid; OLD configuration still active -> use 'lmctl lockdown on'"
+        fi
+    fi
+    if on maintenance; then
+        compose stop -t 20 >/dev/null 2>&1 || err "backend could not be stopped"
+    else
+        compose up -d --wait --wait-timeout 90 >/dev/null 2>&1 || err "backend did not become healthy"
+    fi
+    on lockdown && command -v conntrack >/dev/null && conntrack -D -p tcp --dport 443 >/dev/null 2>&1
+    sleep 3   # old nginx workers are gone after worker_shutdown_timeout
+    verify
+    ((ERRORS == 0)) || die "$ERRORS problem(s), see above"
+}
+probe() { curl -sk -o /dev/null -m 10 -w '%{http_code}' --resolve "$DOMAIN:443:127.0.0.1" "${@:2}" "https://$DOMAIN$1"; }
+check() { # description expected actual
+    if [[ $2 == "$3" ]]; then echo "  ok    $1 ($3)"; else echo "  FAIL  $1: expected $2, got $3"; ERRORS=$((ERRORS + 1)); fi
+}
+verify() {
+    local z; z=$(printf '0%.0s' {1..64})
+    local running; running=$(docker ps -q --filter label=com.docker.compose.project=livemitschrift | wc -l)
+    echo "verification (local, as seen by nginx):"
+    if on maintenance; then
+        check "info page status" 503 "$(probe /)"
+        check "info page content" yes "$(curl -sk -m 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/" | grep -q 'vorübergehend nicht verfügbar' && echo yes || echo no)"
+        check "backend containers running" 0 "$running"
+    else
+        check "backend containers running" 1 "$running"
+        check "start page" "$(on off.read && echo 503 || echo 200)" "$(probe /)"
+        # Unknown notebook / missing key: 4xx proves that the backend was reached.
+        check "PDF delivery" "$(on off.read || on off.pdf && echo 503 || echo 404)" "$(probe "/api/notebook/$z/pdf/$z/page/1")"
+        check "image delivery" "$(on off.read || on off.images && echo 503 || echo 404)" "$(probe "/api/notebook/$z/image/$z")"
+        check "page export" "$(on off.read || on off.export && echo 503 || echo 404)" "$(probe "/api/notebook/$z/page/a/export")"
+        check "PDF upload" "$(on off.publish || on off.pdf && echo 503 || echo 401)" "$(probe "/api/sync/pdf/$z" -X POST)"
+        check "unlisted path" 404 "$(probe /admin)"
+    fi
+    check "nginx" "$(on no-nginx && echo inactive || echo active)" "$(systemctl is-active nginx.service)"
+    if on lockdown; then
+        check "service port rule" drop "$(nft list chain inet livemitschrift service 2>/dev/null | grep -qw accept && echo accept || echo drop)"
+    else
+        check "service port rule" accept "$(nft list chain inet livemitschrift service 2>/dev/null | grep -qw accept && echo accept || echo drop)"
+    fi
+}
+status() {
+    local f
+    echo "maintenance: $(on maintenance && echo ON || echo off)   nginx replaced: $(on no-nginx && echo YES || echo no)   lockdown: $(on lockdown && echo ON || echo off)"
+    for f in $FEATURES; do printf '  %-8s %s\n' "$f" "$(on "off.$f" && echo DISABLED || echo enabled)"; done
+    [[ -s $STATE/reason ]] && echo "reason: $(<"$STATE/reason")"
+    verify
+    ((ERRORS == 0))
+}
+set_reason() { if [[ -n ${1:-} ]]; then printf '%s' "$1" > "$STATE/reason"; else [[ -s $STATE/reason ]] || printf 'Der Dienst wird gerade gewartet.' > "$STATE/reason"; fi; }
+clear_reason() { compgen -G "$STATE/off.*" >/dev/null || on maintenance || rm -f "$STATE/reason"; }
+journal() { logger -t lmctl -- "$(printf '%s ' "${SUDO_USER:-root}:" "$@")"; }
+
+evidence() {
+    local dir; dir=${1:-/var/lib/livemitschrift/evidence}/$(date +%Y%m%dT%H%M%S)
+    ( umask 077; mkdir -p "$dir" ) || die "cannot create $dir"
+    (
+        umask 077; cd "$dir" || exit 1
+        date -Is > collected-at; ss -tanp > sockets.txt; ps auxfww > processes.txt
+        nft list ruleset > nft.txt; docker ps -a --no-trunc > containers.txt
+        docker image ls --digests --no-trunc > images.txt
+        local id; id=$(compose ps -aq backend)
+        if [[ -n $id ]]; then
+            docker inspect "$id" > inspect.json; docker logs --timestamps "$id" > backend.log 2>&1
+            docker diff "$id" > filesystem-diff.txt; docker top "$id" > container-processes.txt 2>&1
+        fi
+        journalctl --since -7d -o short-iso > journal.txt
+        cp -a /var/log/nginx nginx-logs; cp -a /var/log/dpkg.log* . 2>/dev/null
+        dpkg-query -W > packages.txt
+        compose exec -T backend python -m app.maintenance backup > notes.sqlite3 2> backup.err || echo "WARNING: no database copy (backend not running?)" >&2
+        compose exec -T backend python -m app.users list > accounts.txt 2>/dev/null
+        find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS
+    )
+    echo "evidence: $dir (contains personal data and notebooks; root only)"
+}
+
+main() {
+    [[ $EUID == 0 ]] || die "run as root"
+    load_config
+    local command=${1:-}
+    if [[ $command == firewall-load ]]; then firewall_load; exit; fi
+    mkdir -p "$STATE"; chmod 700 /var/lib/livemitschrift
+    exec 9>/run/lmctl.lock; flock -w 120 9 || die "another lmctl is running"
+    case $command in
+        status) status ;;
+        disable|enable)
+            [[ " $FEATURES " == *" ${2:-} "* && -n ${2:-} ]] || { usage; exit 2; }
+            journal "$@"
+            if [[ $command == disable ]]; then touch "$STATE/off.$2"; set_reason "${3:-}"; else rm -f "$STATE/off.$2"; clear_reason; fi
+            apply ;;
+        maintenance)
+            case ${2:-} in
+                on) touch "$STATE/maintenance"; rm -f "$STATE/no-nginx"; set_reason "${3:-}" ;;
+                on-without-nginx) touch "$STATE/maintenance" "$STATE/no-nginx"; set_reason "${3:-}" ;;
+                off) rm -f "$STATE/maintenance" "$STATE/no-nginx"; clear_reason ;;
+                *) usage; exit 2 ;;
+            esac
+            journal "$@"; apply ;;
+        lockdown)
+            case ${2:-} in on) touch "$STATE/lockdown" ;; off) rm -f "$STATE/lockdown" ;; *) usage; exit 2 ;; esac
+            journal "$@"; apply ;;
+        evidence) journal "$@"; evidence "${2:-}" ;;
+        apply) apply ;;
+        *) usage; exit 2 ;;
+    esac
+}
+main "$@"

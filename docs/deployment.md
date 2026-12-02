@@ -4,6 +4,21 @@ Use Docker Engine with Compose v2.24.4+ on a Linux VPS. One backend process/repl
 is supported. Until a release image is published on GHCR, build the image from
 this repository (see [Build the image yourself](#build-the-image-yourself)).
 
+## Choose a deployment
+
+| | Public server (Caddy) | Behind an existing TLS proxy (nginx) |
+|---|---|---|
+| For | anyone with a VPS and a DNS name | organisations whose central proxy terminates public TLS |
+| Files | `deploy/compose.yaml`, `deploy/Caddyfile` | [`deploy/vm`](../deploy/vm/README.md) |
+| Host | any Linux with Docker | Debian 13 with root access |
+| Certificates | Caddy (Let's Encrypt) | the central proxy; a self-signed one for the hop to the VM |
+| Requests | all passed to the backend | allow list of the backend's routes |
+| First response | stop the stack | `lmctl`: switch off single features, info page, lockdown |
+| Tested in CI | 50-reader container test | route allow list and `shellcheck`; nginx not run |
+
+Both run the same image and backend. The public server also serves as a cheap
+[fallback](#fallback-server) for the proxy deployment.
+
 ## First installation
 
 Point the chosen DNS name at the VPS. Allow inbound TCP 80/443 and your restricted
@@ -78,6 +93,17 @@ Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.4.0` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
+### Behind an existing TLS proxy
+
+For a VM inside an organisation whose central proxy terminates TLS, use
+[deploy/vm](../deploy/vm/README.md) (Debian 13) instead of Caddy. It also contains
+`lmctl` for first response: switch off single features, show an info page, or close
+the service port. nginx refuses every path that is not on its allow list; a test
+(`backend/tests/test_deploy_routes.py`) fails when a backend route is missing there.
+The reader limits match the Compose deployment (200 readers, 240 WebSockets); check
+with the proxy's operators that it appends the real client address to
+`X-Forwarded-For`, otherwise all readers count as one address.
+
 ## Lecturer accounts
 
 The key in `secrets/publisher.key` belongs to the built-in administrator account
@@ -136,6 +162,25 @@ The down script deletes the server only after the new snapshot is available and
 refuses to run if a primary IP would be deleted with the server. The API token
 can create and delete paid resources; protect `~/.config/hcloud/cli.toml`.
 Reader links are unavailable while the server is off.
+
+## Fallback server
+
+A stopped public server (snapshot plus kept primary IPs, see above) can stand in
+when the main server fails. At Hetzner this costs about 0.60 EUR a month for the
+IPv4 address and a few cents for the snapshot.
+
+1. Start it (`sh deploy/hetzner/up.sh`) and check `/health`.
+2. In the Mac app, stop sharing, enter the fallback server and its publisher key in
+   **Teilen**, and start sharing again. The app keeps every change locally; a
+   server without the notebook, or with an older copy from the snapshot, receives
+   it completely before live updates continue.
+3. Send the readers the new link. Only the host differs: the path
+   `/notebook/<identity>` stays the same on every server.
+4. When the main server is back, switch the app back the same way. Stop the
+   fallback with `down.sh`.
+
+The fallback has its own accounts and keys; create them before they are needed.
+Rehearse this once per semester, which also keeps the snapshot's packages current.
 
 ## Local image test before publication
 

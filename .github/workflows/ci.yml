@@ -33,6 +33,8 @@ jobs:
       - run: python -m pip_audit --disable-pip --no-deps -r backend/requirements.lock
       - run: npm audit --omit=dev --audit-level=high
       - run: python scripts/audit_sources.py
+      - name: Check the VM deployment scripts
+        run: shellcheck -S warning deploy/vm/lmctl deploy/vm/install.sh
       - name: Scan complete history for secrets
         run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact=100 --no-banner
       - run: python scripts/create_pdf_test_slide.py

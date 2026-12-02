@@ -1,0 +1,14 @@
+[Unit]
+Description=LiveMitschrift host firewall (own nftables table)
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target nginx.service docker.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/lmctl firewall-load
+
+[Install]
+WantedBy=multi-user.target
