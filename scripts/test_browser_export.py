@@ -23,11 +23,13 @@ TEXT = 'Material zur Vorlesung über Integrale ∑ und ∫ unter https://example
 
 
 def switch_language(browser):
-    """The German browser starts in German; the menu entry switches to English and the choice survives a reload."""
+    """The German browser starts in German; choosing English in the language menu persists over a reload."""
     assert browser.evaluate("document.documentElement.lang==='de'&&document.getElementById('export-heading').textContent==='Thema als PDF'")
     browser.evaluate("document.querySelector('#toolbar .toolbar-more').click();true")
     browser.wait("!!document.querySelector('.toolbar-menu:not([hidden]) [data-action=language]')")
     browser.evaluate("document.querySelector('.toolbar-menu [data-action=language]').click();true")
+    browser.wait("!!document.querySelector('.action-menu [data-value=en]')&&document.querySelector('.action-menu [data-value=auto]').getAttribute('aria-checked')==='true'")
+    browser.evaluate("document.querySelector('.action-menu [data-value=en]').click();true")
     browser.wait("document.documentElement.lang==='en'&&document.getElementById('connection')?.dataset.state==='waiting'")
     assert browser.evaluate("document.getElementById('export-heading').textContent==='Topic as PDF'&&document.querySelector('#toolbar .button-label').textContent==='Follow live'&&document.querySelector('#toolbar [data-action=export]').getAttribute('aria-label')==='Export the current topic as PDF'")
     browser.call('Page.reload')

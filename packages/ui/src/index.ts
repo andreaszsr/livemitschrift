@@ -56,6 +56,8 @@ export const icons: Record<string, string> = {
     toolbar: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M7 12h.01 M12 12h.01 M17 12h.01"/>',
     'note-list': '<path d="M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01"/>',
     cut: '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.1 16 18 4 M15.9 16 6 4"/>',
+    // Keeps menu labels aligned next to entries with a check mark.
+    empty: '',
     // Language: a globe.
     language: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18 M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9 M12 3c-2.5 2.5-3.8 5.5-3.8 9s1.3 6.5 3.8 9"/>',
     copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/>',
@@ -94,14 +96,15 @@ export interface ToolbarPreferences {
     y: number;
     pinned: string[];
 }
-export function toolbarPreferences(value: unknown, defaults: string[], floating: boolean): ToolbarPreferences {
+/** `known` lists every action that may be pinned; it includes actions that start in the "…" menu. */
+export function toolbarPreferences(value: unknown, defaults: string[], floating: boolean, known: string[] = defaults): ToolbarPreferences {
     if (!value || typeof value !== 'object')
         return { floating, vertical: false, x: 0, y: 0, pinned: [...defaults] };
     const input = value as Partial<ToolbarPreferences>;
     return { floating: typeof input.floating === 'boolean' ? input.floating : floating, vertical: input.vertical === true,
         x: typeof input.x === 'number' && Number.isFinite(input.x) ? Math.max(0, input.x) : 0,
         y: typeof input.y === 'number' && Number.isFinite(input.y) ? Math.max(0, input.y) : 0,
-        pinned: Array.isArray(input.pinned) ? [...new Set(input.pinned.filter(id => defaults.includes(id)))] : [...defaults] };
+        pinned: Array.isArray(input.pinned) ? [...new Set(input.pinned.filter(id => defaults.includes(id) || known.includes(id)))] : [...defaults] };
 }
 /** One row, with a user-selected action order and temporary responsive overflow. */
 export class Toolbar {
@@ -123,7 +126,7 @@ export class Toolbar {
     /** The current grip press moved the bar, so its click must not open the menu. */
     private dragged = false;
     readonly preferences: ToolbarPreferences;
-    constructor(readonly host: HTMLElement, private readonly defaults: string[], floating: boolean, private readonly changed: (preferences: ToolbarPreferences) => void, private readonly customizeActions: ToolbarAction[] = []) {
+    constructor(readonly host: HTMLElement, private readonly defaults: string[], floating: boolean, private readonly changed: (preferences: ToolbarPreferences) => void, private readonly customizeActions: ToolbarAction[] = [], private readonly known: string[] = defaults) {
         this.preferences = toolbarPreferences(null, defaults, floating);
         host.classList.add('toolbar-host');
         this.menu = document.createElement('div');
@@ -140,7 +143,7 @@ export class Toolbar {
         document.addEventListener('keydown', event => { if (event.key === 'Escape')
             this.menu.hidden = true; });
     }
-    configure(value: unknown): void { Object.assign(this.preferences, toolbarPreferences(value, this.defaults, this.preferences.floating)); this.render(); }
+    configure(value: unknown): void { Object.assign(this.preferences, toolbarPreferences(value, this.defaults, this.preferences.floating, this.known)); this.render(); }
     update(core: HTMLElement[], actions: ToolbarAction[]): void { this.core = core; this.actions = actions; this.render(); }
     /** Avoid an open top panel without overwriting the user's floating position. */
     setFloatingTopInset(height: number): void { this.floatingTopInset = Math.max(0, height); this.position(); }

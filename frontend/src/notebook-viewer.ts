@@ -2,8 +2,9 @@ import { validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer,
 import type { Notebook, NotebookEvent, NotebookSnapshot, NotePage, Topic, ViewPosition } from '@livemitschrift/core';
 import type { ExportNotes } from '@livemitschrift/pdf/export';
 import { NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { button, escapeHtml, icon, ImageLayer, localize, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
-import { chooseLocale, currentLocale, setLocale } from '@livemitschrift/core';
+import { actionAnchor, button, escapeHtml, icon, ImageLayer, localize, openActionMenu, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
+import { chooseLocale, currentLocale, isLocale, setLocale } from '@livemitschrift/core';
+import type { Locale } from '@livemitschrift/core';
 import { PagedConnection } from './paged-connection.js';
 import type { ViewerState } from './viewer-state.js';
 import { retryWhileBusy } from './busy-retry.js';
@@ -47,7 +48,9 @@ const privacyUrl = (() => { const value = document.querySelector<HTMLMetaElement
 const sourceUrl = (() => { const value = document.querySelector<HTMLMetaElement>('meta[name=livemitschrift-source]')?.content ?? '';
     try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; } })();
 const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
-const toolbar = new Toolbar(element('toolbar'), [...(fullscreenAvailable ? ['fullscreen'] : []), 'note', 'notes', 'export', 'zoom', 'placement'], false, () => { persist(); update(); });
+const toolbarDefaults = [...(fullscreenAvailable ? ['fullscreen'] : []), 'note', 'notes', 'export', 'zoom', 'placement'];
+// Actions that start in the "…" menu can be pinned too and must survive a reload.
+const toolbar = new Toolbar(element('toolbar'), toolbarDefaults, false, () => { persist(); update(); }, [], [...toolbarDefaults, 'language', 'privacy', 'source']);
 let exportController: AbortController | null = null, exportUrl: string | null = null;
 // Export is offered on existing layouts too, preserving the user's action order.
 if (saved.exportActionAdded !== true && saved.toolbar && typeof saved.toolbar === 'object') {
@@ -203,7 +206,7 @@ function update(): void {
         {id: 'zoom', label: t().zoomAction(zoom.modeLabel, zoom.locked), description: t().zoomActionHint, icon: zoom.locked ? 'lock' : 'zoom', run: zoomMenu},
         ...(privacyUrl ? [{id: 'privacy', label: t().privacy, description: t().privacyHint, icon: 'info', run: () => { window.open(privacyUrl, '_blank', 'noopener,noreferrer'); }}] : []),
         ...(sourceUrl ? [{id: 'source', label: t().source, description: t().sourceHint, icon: 'link', run: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); }}] : []),
-        {id: 'language', label: t().language, description: t().languageHint, icon: 'language', run: switchLanguage},
+        {id: 'language', label: t().language(LANGUAGE_NAMES[currentLocale()]), description: t().languageHint, icon: 'language', run: languageMenu},
         {id: 'placement', label: toolbar.preferences.floating ? t().dockToolbar : t().floatToolbar, description: toolbar.preferences.floating ? t().dockToolbarHint : t().floatToolbarHint, icon: toolbar.preferences.floating ? 'pin' : 'move', run: () => toolbar.toggleDock()},
     ]);
 }
@@ -379,12 +382,25 @@ function notesDialog(): void {
     view.append(intro, list, actions);
     view.showModal();
 }
-/** Switch between German and English; the page reloads, all state is kept in storage. */
-function switchLanguage(): void {
-    persist();
-    try { localStorage.setItem(localeKey, currentLocale() === 'de' ? 'en' : 'de'); }
-    catch { notice(t().notesStorageUnavailable); return; }
-    location.reload();
+/** Each language is named in itself, so readers find theirs in any interface language. */
+const LANGUAGE_NAMES: Record<Locale, string> = {de: 'Deutsch', en: 'English'};
+/** Choose a language or follow the browser; a different language reloads the page, all state is kept in storage. */
+function languageMenu(): void {
+    const choose = (choice: Locale | null): void => {
+        persist();
+        try { if (choice) localStorage.setItem(localeKey, choice); else localStorage.removeItem(localeKey); }
+        catch { notice(t().notesStorageUnavailable); return; }
+        if (chooseLocale(choice, navigator.languages ?? [navigator.language]) !== currentLocale()) location.reload();
+        else update();
+    };
+    const saved = isLocale(localeChoice) ? localeChoice : null;
+    openActionMenu(actionAnchor('language'), t().languageHint, [
+        {label: t().languageAuto, description: t().languageAutoHint, icon: saved === null ? 'check' : 'empty', value: 'auto', checked: saved === null, run: () => { localeChoice = null; choose(null); }},
+        ...(Object.entries(LANGUAGE_NAMES) as [Locale, string][]).map(([locale, name]) => ({
+            label: name, description: t().languageChoiceHint, icon: saved === locale ? 'check' : 'empty', value: locale, checked: saved === locale,
+            run: () => { localeChoice = locale; choose(locale); },
+        })),
+    ]);
 }
 function zoomMenu(): void {
     // In the bar, or behind "…" when the action sits in the overflow menu.
