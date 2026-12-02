@@ -16,6 +16,24 @@ system does not support collaborative editing.
 - The desktop is the single, authoritative writer. A server snapshot never
   replaces unsynchronized local edits. This is why no CRDT is used.
 
+## User interface languages
+
+- German and English. `packages/core/src/i18n.ts` holds the active language and
+  chooses it from an explicit choice or the system/browser languages; other
+  languages get English.
+- Each package keeps its texts in a `messages.ts` with one catalogue per
+  language. German is the reference; the English catalogue has the type
+  `typeof de`, so missing keys fail the build. Texts with parameters are
+  functions. Tests also compare the catalogues at runtime.
+- Static markup (`frontend/notebook.html`) names its texts with `data-i18n`,
+  `data-i18n-title` and `data-i18n-label`; `localize()` in `packages/ui` fills
+  them in.
+- The language is chosen once at start-up. Switching stores the choice and
+  reloads the page.
+- Pages without scripts (landing page, maintenance page) show both languages.
+  Operator tools and logs are English only.
+- The viewer is translated. The desktop app still uses German (issue #94).
+
 ## Components
 
 | Directory | Responsibility |

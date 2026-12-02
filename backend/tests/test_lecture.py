@@ -137,7 +137,7 @@ def test_source_link_points_to_running_version(tmp_path, monkeypatch):
     with TestClient(create_app(tmp_path)) as client:
         context, _ = published(client)
         context.__exit__(None, None, None)
-        assert f'<a href="{upstream}">Quellcode</a>' in client.get('/').text
+        assert f'<a href="{upstream}">Quellcode / Source code</a>' in client.get('/').text
         assert f'name="livemitschrift-source" content="{upstream}"' in client.get(f'/notebook/{IDENTITY}').text
     monkeypatch.setenv('LIVEMITSCHRIFT_SOURCE_REVISION', 'v0.1.0')
     with TestClient(create_app(tmp_path)) as client:

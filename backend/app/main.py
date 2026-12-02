@@ -107,7 +107,7 @@ def create_app(data_directory: Path | None = None, *, access: PublisherAccess | 
     async def index():
         link = escape(privacy_link(), quote=True)
         source = escape(config.source_url, quote=True)
-        links = (f'<a href="{link}">Datenschutz</a> · ' if link else '') + f'<a href="{source}">Quellcode</a>'
+        links = (f'<a href="{link}">Datenschutz / Privacy</a> · ' if link else '') + f'<a href="{source}">Quellcode / Source code</a>'
         page = landing.replace('__PRIVACY_LINK__', f'<p class="landing-links">{links}</p>')
         return HTMLResponse(page, headers={'Cache-Control': 'no-store'})
 

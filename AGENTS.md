@@ -147,7 +147,7 @@ Update documentation when behavior, architecture, commands, or important design 
 ### 11. Communication
 
 - Write source code identifiers, technical documentation, commit messages and code comments in English.
-- The user interface is currently German only. Keep new UI strings consistent with it until translations exist (see `ROADMAP.md`).
+- The user interface is German and English. Put new UI strings into the package's `messages.ts` in both languages, never inline (see `docs/architecture.md`). The desktop app is still German only until it is migrated.
 - Explain important technical decisions briefly and precisely.
 - Identify assumptions and unresolved questions.
 - Do not claim that functionality has been tested unless tests were actually performed.

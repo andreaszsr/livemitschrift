@@ -1,3 +1,4 @@
+import { text as t } from './messages.js';
 interface Position {x: number; y: number}
 interface Bounds {left: number; top: number; width: number}
 export interface ZoomPreferences {value: string; locked: boolean}
@@ -96,11 +97,11 @@ export class ViewportZoom {
   get preferences(): ZoomPreferences {return {...this.state};}
   get value(): string {return this.state.value;}
   get locked(): boolean {return this.state.locked;}
-  get label(): string {return `${Math.round(this.paper.getBoundingClientRect().width / this.page.width * 100)} %`;}
+  get label(): string {return t().percent(Math.round(this.paper.getBoundingClientRect().width / this.page.width * 100));}
   /** Current magnification in percent, also for the named modes. */
   get percent(): number {return this.paper.getBoundingClientRect().width / this.page.width * 100;}
   /** Short state for the zoom button: a named mode or the percentage. */
-  get modeLabel(): string {return this.state.value === 'page' ? 'Ganze Seite' : this.state.value === 'fit' ? 'Fensterbreite' : this.label;}
+  get modeLabel(): string {return this.state.value === 'page' ? t().zoomPage : this.state.value === 'fit' ? t().zoomFit : this.label;}
   /** One zoom step up or down, kept centered. */
   step(direction: 1 | -1): void {this.set(String(zoomStep(this.percent, direction)));}
   configure(value: unknown): void {this.state = zoomPreferences(value); this.resize(); if (this.state.locked && MODES.includes(this.state.value)) {this.state.value = String(this.paper.getBoundingClientRect().width / this.page.width * 100); this.resize();}}
@@ -188,7 +189,7 @@ export function openZoomMenu(zoom: ViewportZoom, anchor: HTMLElement, options: Z
   const menu = document.createElement('div');
   menu.className = 'toolbar-menu zoom-menu';
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', 'Zoom');
+  menu.setAttribute('aria-label', t().zoom);
   const close = (): void => {
     menu.remove();
     document.removeEventListener('pointerdown', outside, true);
@@ -207,15 +208,15 @@ export function openZoomMenu(zoom: ViewportZoom, anchor: HTMLElement, options: Z
     node.addEventListener('click', () => { if (mode === 'page') zoom.fitPage(); else zoom.set(mode); close(); });
     return node;
   };
-  const page = entry('page', 'Ganze Seite', '⌘9', 'Alles auf der Seite ohne Scrollen zeigen: Folie, Striche, Bilder und Textfelder.');
-  const fit = entry('fit', 'Fensterbreite', '⌘0', 'Die Seite an die Fensterbreite anpassen.');
+  const page = entry('page', t().zoomPage, '⌘9', t().zoomPageHint);
+  const fit = entry('fit', t().zoomFit, '⌘0', t().zoomFitHint);
   const steps = document.createElement('div'); steps.className = 'zoom-steps';
   const value = document.createElement('output'); value.setAttribute('aria-live', 'polite');
   const stepButton = (direction: 1 | -1): HTMLButtonElement => {
     const node = document.createElement('button');
     node.type = 'button'; node.dataset.zoomStep = String(direction); node.textContent = direction > 0 ? '+' : '−';
-    node.setAttribute('aria-label', direction > 0 ? 'Größer' : 'Kleiner');
-    node.title = (direction > 0 ? 'Eine Stufe größer' : 'Eine Stufe kleiner') + (options.shortcuts ? (direction > 0 ? ' (⌘+).' : ' (⌘−).') : '.');
+    node.setAttribute('aria-label', direction > 0 ? t().zoomLarger : t().zoomSmaller);
+    node.title = (direction > 0 ? t().zoomLargerHint : t().zoomSmallerHint) + (options.shortcuts ? (direction > 0 ? ' (⌘+).' : ' (⌘−).') : '.');
     node.addEventListener('click', () => { zoom.step(direction); sync(); });
     return node;
   };
@@ -223,8 +224,8 @@ export function openZoomMenu(zoom: ViewportZoom, anchor: HTMLElement, options: Z
   steps.append(smaller, value, larger);
   const lockLabel = document.createElement('label'); lockLabel.className = 'zoom-lock';
   const lock = document.createElement('input'); lock.type = 'checkbox'; lock.setAttribute('role', 'switch'); lock.dataset.zoom = 'lock';
-  lockLabel.title = lock.title = 'Aktuelle Vergrößerung sperren. Zwei-Finger-Gesten und Zoomauswahl verändern sie dann nicht.';
-  lockLabel.append(document.createTextNode('Zoom fixieren'), lock);
+  lockLabel.title = lock.title = t().zoomLockHint;
+  lockLabel.append(document.createTextNode(t().zoomLock), lock);
   lock.addEventListener('change', () => { zoom.setLocked(lock.checked); sync(); });
   const sync = (): void => {
     value.textContent = zoom.label;

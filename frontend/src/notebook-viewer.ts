@@ -2,7 +2,8 @@ import { validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer,
 import type { Notebook, NotebookEvent, NotebookSnapshot, NotePage, Topic, ViewPosition } from '@livemitschrift/core';
 import type { ExportNotes } from '@livemitschrift/pdf/export';
 import { NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { button, escapeHtml, icon, ImageLayer, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
+import { button, escapeHtml, icon, ImageLayer, localize, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
+import { chooseLocale, currentLocale, setLocale } from '@livemitschrift/core';
 import { PagedConnection } from './paged-connection.js';
 import type { ViewerState } from './viewer-state.js';
 import { retryWhileBusy } from './busy-retry.js';
@@ -12,9 +13,18 @@ import { mergeNotes, NoteStore, pageNotes, parseNotes, serializeNotes } from './
 import type { StudentNote } from './student-notes.js';
 import type { NoteStorage } from './student-notes.js';
 import { NotesLayer } from './notes-layer.js';
+import { stateBadge, stateLabel, text as t } from './messages.js';
 function element<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node)
     throw new Error(`Missing element: ${id}`); return node as T; }
 const identity = location.pathname.split('/').at(-1) ?? '', storageKey = `livemitschrift-viewer-${identity}`;
+// The language is chosen once per browser (not per notebook) before any text is shown.
+const localeKey = 'livemitschrift-locale';
+let localeChoice: string | null = null;
+try { localeChoice = localStorage.getItem(localeKey); } catch { /* Storage may be disabled. */ }
+setLocale(chooseLocale(localeChoice, navigator.languages ?? [navigator.language]));
+document.documentElement.lang = currentLocale();
+for (const key of localize(document, t())) console.error(`Missing message: ${key}`);
+document.title = t().pageTitle;
 let saved: Record<string, unknown> = {};
 try {
     saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}') as Record<string, unknown>;
@@ -62,7 +72,7 @@ const renderer = new ViewportInkRenderer(element<HTMLCanvasElement>('page'), pap
         persist();
 } });
 async function readPdf(asset: string, page = 1): Promise<Uint8Array> { const response = await retryWhileBusy(() => fetch(`/api/notebook/${identity}/pdf/${asset}/page/${page}`)); if (!response.ok)
-    throw new Error(`PDF nicht verfügbar (${response.status}).`); return new Uint8Array(await response.arrayBuffer()); }
+    throw new Error(t().pdfUnavailable(response.status)); return new Uint8Array(await response.arrayBuffer()); }
 // Page images load straight from the server, below the ink canvas.
 const images = new ImageLayer(paper, element('page'), async asset => `/api/notebook/${identity}/image/${asset}`);
 // Text boxes above the ink; their links open in a new tab.
@@ -78,13 +88,13 @@ const notesLayer = new NotesLayer(paper, notes, {
         if (!notesHintShown && notes.all.length) {
             notesHintShown = true; persist();
             void navigator.storage?.persist?.().catch(() => false);
-            notice('Deine Notizen liegen nur in diesem Browser auf diesem Gerät, nicht auf dem Server. Sichern: Menü → „Meine Notizen“ → „Notizen speichern“.');
+            notice(t().notesStoredLocally);
         }
         update();
     },
     error: notice,
 });
-const pdf = new NotebookPdfRenderer(element<HTMLCanvasElement>('pdf-background'), readPdf, error => notice(`PDF konnte nicht dargestellt werden: ${String(error)}`), true);
+const pdf = new NotebookPdfRenderer(element<HTMLCanvasElement>('pdf-background'), readPdf, error => notice(t().pdfRenderFailed(String(error))), true);
 const laser = new LaserPointer(paper, pageSize);
 const zoom = new ViewportZoom(paper, viewport, pageSize, {
     enabled: () => current !== null,
@@ -113,7 +123,7 @@ function display(page: NotePage, y = positions[page.id] ?? 0, subscribe = true):
     ignoreScrollUntil = Date.now() + 150;
     viewport.scrollTop = y * paper.getBoundingClientRect().width / page.width;
     renderer.invalidate();
-    void pdf.set(page.background).then(() => { element('pdf-status').textContent = page.background ? `${page.background.name} · Folie ${page.background.pageNumber}` : 'Kein PDF-Hintergrund'; }).catch(error => notice(String(error)));
+    void pdf.set(page.background).then(() => { element('pdf-status').textContent = page.background ? t().slide(page.background.name, page.background.pageNumber) : t().noBackground; }).catch(error => notice(String(error)));
     images.render(page.images ?? []);
     texts.render(page.texts ?? []);
     notesLayer.render(page);
@@ -140,63 +150,61 @@ function followPosition(): void {
 function pauseFollow(): void { if (!follow)
     return; follow = false; update(); persist(); }
 function choosePage(page: NotePage): void { pauseFollow(); display(page); persist(); element('drawer').hidden = true; }
-/** Short visible badge text; the longer label explains the state on hover and to screen readers. */
-const badges: Record<ViewerState, string> = { connecting: 'Verbinde …', live: 'Live', waiting: 'Pausiert', disconnected: 'Keine Verbindung', error: 'Nicht verfügbar' };
 function update(): void {
-    const labels = { connecting: 'Verbinde …', live: 'Live verbunden: neue Notizen erscheinen sofort.', waiting: 'Verbunden, aber die Lehrperson überträgt gerade nicht. Gespeicherte Notizen bleiben lesbar.', disconnected: 'Keine Verbindung zum Server. Es wird automatisch neu verbunden.', error: 'Liveansicht nicht verfügbar. Bitte den Link prüfen und die Seite neu laden.' };
-    element('connection').textContent = labels[state];
+    element('connection').textContent = stateLabel(state);
     element('connection').dataset.state = state;
     element('follow-return').hidden = follow;
-    element('stroke-count').textContent = `${ink.strokes.size} ${ink.strokes.size === 1 ? 'Strich' : 'Striche'}`;
-    const navigation = button('Themen dieses Notizbuchs', 'drawer', () => { drawer(); element('drawer').hidden = !element('drawer').hidden; });
-    navigation.title = 'Themenübersicht öffnen oder schließen und ein anderes Thema auswählen.';
+    element('stroke-count').textContent = t().strokes(ink.strokes.size);
+    const navigation = button(t().topics, 'drawer', () => { drawer(); element('drawer').hidden = !element('drawer').hidden; });
+    navigation.title = t().topicsHint;
     navigation.disabled = !notebook;
     const brand = document.createElement('span');
     brand.className = 'brand';
     brand.innerHTML = 'Live<span>Mitschrift</span>';
     const topic = notebook?.topics.find(topic => topic.pages.some(page => page.id === current?.id)), context = document.createElement('span');
     context.className = 'toolbar-context';
-    context.textContent = topic?.title ?? notebook?.title ?? 'Liveansicht';
-    context.title = `${notebook?.title ?? 'LiveMitschrift'} · Nur lesen`;
+    context.textContent = topic?.title ?? notebook?.title ?? t().liveView;
+    context.title = t().readOnly(notebook?.title ?? 'LiveMitschrift');
     const pages = topic?.pages ?? [], index = pages.findIndex(page => page.id === current?.id), pager = document.createElement('div');
     pager.className = 'page-navigation';
-    const previous = button('Vorherige Seite', 'left', () => choosePage(pages[index - 1]!));
+    const previous = button(t().previousPage, 'left', () => choosePage(pages[index - 1]!));
     previous.disabled = index <= 0;
     const count = document.createElement('button');
     count.type = 'button';
     count.className = 'page-count';
     count.textContent = pages.length ? `${index + 1} / ${pages.length}` : '—';
-    count.title = 'Seitenübersicht öffnen: Vorschau auswählen oder eine Seitennummer eingeben.';
-    count.setAttribute('aria-label', 'Seitenzahl und Miniaturen');
+    count.title = t().pageCountHint;
+    count.setAttribute('aria-label', t().pageCountLabel);
     count.disabled = !current;
     count.addEventListener('click', () => pagePicker(pages, index));
-    const next = button('Nächste Seite', 'right', () => choosePage(pages[index + 1]!));
+    const next = button(t().nextPage, 'right', () => choosePage(pages[index + 1]!));
     next.disabled = index < 0 || index >= pages.length - 1;
     pager.append(previous, count, next);
-    const followButton = button(follow ? 'Live folgen aktiv: Seite und Scrollposition' : 'Live folgen einschalten', 'follow', () => { follow = !follow; if (follow)
+    const followButton = button(follow ? t().followOn : t().followOff, 'follow', () => { follow = !follow; if (follow)
         followPosition(); update(); persist(); });
     followButton.setAttribute('aria-pressed', String(follow));
-    followButton.title = follow ? 'Live folgen ausschalten, um selbst zu blättern und zu scrollen.' : 'Zur aktuellen Seite und Scrollposition der Lehrperson wechseln und ihr weiter folgen.';
+    followButton.title = follow ? t().followOnHint : t().followOffHint;
     const followLabel = document.createElement('span');
     followLabel.className = 'button-label';
-    followLabel.textContent = 'Live folgen';
+    followLabel.textContent = t().follow;
     followButton.append(followLabel);
     const indicator = document.createElement('span');
     indicator.className = 'connection-badge';
     indicator.dataset.state = state;
-    indicator.title = labels[state];
-    indicator.textContent = badges[state];
+    indicator.title = stateLabel(state);
+    indicator.textContent = stateBadge(state);
     toolbar.update([navigation, brand, context, pager, followButton, indicator], [
-        {id: 'fullscreen', label: document.fullscreenElement ? 'Vollbild beenden' : 'Vollbild', description: 'Browserleisten ausblenden, damit die Folie den ganzen Bildschirm nutzt.', icon: 'fullscreen', pressed: document.fullscreenElement !== null, disabled: !fullscreenAvailable, run: () => {
-            void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({navigationUI: 'hide'})).catch(error => notice(`Vollbild nicht möglich: ${String(error)}`));
+        {id: 'fullscreen', label: document.fullscreenElement ? t().fullscreenExit : t().fullscreen, description: t().fullscreenHint, icon: 'fullscreen', pressed: document.fullscreenElement !== null, disabled: !fullscreenAvailable, run: () => {
+            void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({navigationUI: 'hide'})).catch(error => notice(t().fullscreenFailed(String(error))));
         }},
-        {id: 'note', label: notesLayer.placing ? 'Notiz setzen beenden' : 'Notiz setzen', description: notesLayer.placing ? 'Notizmodus beenden, ohne eine Notiz zu setzen.' : 'Danach auf die Seite tippen, um dort eine eigene Notiz zu setzen. Sie bleibt nur in diesem Browser.', icon: 'note', pressed: notesLayer.placing, disabled: !current, run: () => notesLayer.setPlacing(!notesLayer.placing)},
-        {id: 'notes', label: `Meine Notizen (${notes.all.length})`, description: 'Alle eigenen Notizen ansehen, sichern oder aus einer Datei laden.', icon: 'note-list', disabled: !notebook, run: notesDialog},
-        {id: 'export', label: 'Aktuelles Thema als PDF exportieren', description: 'Alle Seiten dieses Themas mit PDF-Hintergründen und gespeicherter Handschrift als PDF herunterladen.', icon: 'download', disabled: !topic || exportController !== null, run: () => {void exportPdf();}},
-        {id: 'zoom', label: `Zoom: ${zoom.modeLabel}${zoom.locked ? ' (fixiert)' : ''}`, description: 'Ganze Seite, Fensterbreite, Stufen und Zoom fixieren. Der Zoom der Lehrperson wird nicht übernommen.', icon: zoom.locked ? 'lock' : 'zoom', run: zoomMenu},
-        ...(privacyUrl ? [{id: 'privacy', label: 'Datenschutz', description: 'Datenschutzhinweise zu dieser Liveansicht in einem neuen Tab öffnen.', icon: 'info', run: () => { window.open(privacyUrl, '_blank', 'noopener,noreferrer'); }}] : []),
-        ...(sourceUrl ? [{id: 'source', label: 'Quellcode', description: 'Den Quellcode dieser Liveansicht (AGPL-3.0) in einem neuen Tab öffnen.', icon: 'link', run: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); }}] : []),
-        {id: 'placement', label: toolbar.preferences.floating ? 'Leiste oben andocken' : 'Leiste frei platzieren', description: toolbar.preferences.floating ? 'Navigation fest am oberen Fensterrand andocken.' : 'Navigation lösen und am Griff frei platzieren.', icon: toolbar.preferences.floating ? 'pin' : 'move', run: () => toolbar.toggleDock()},
+        {id: 'note', label: notesLayer.placing ? t().notePlaceStop : t().notePlace, description: notesLayer.placing ? t().notePlaceStopHint : t().notePlaceHint, icon: 'note', pressed: notesLayer.placing, disabled: !current, run: () => notesLayer.setPlacing(!notesLayer.placing)},
+        {id: 'notes', label: t().myNotesCount(notes.all.length), description: t().myNotesHint, icon: 'note-list', disabled: !notebook, run: notesDialog},
+        {id: 'export', label: t().exportTopic, description: t().exportTopicHint, icon: 'download', disabled: !topic || exportController !== null, run: () => {void exportPdf();}},
+        {id: 'zoom', label: t().zoomAction(zoom.modeLabel, zoom.locked), description: t().zoomActionHint, icon: zoom.locked ? 'lock' : 'zoom', run: zoomMenu},
+        ...(privacyUrl ? [{id: 'privacy', label: t().privacy, description: t().privacyHint, icon: 'info', run: () => { window.open(privacyUrl, '_blank', 'noopener,noreferrer'); }}] : []),
+        ...(sourceUrl ? [{id: 'source', label: t().source, description: t().sourceHint, icon: 'link', run: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); }}] : []),
+        {id: 'language', label: t().language, description: t().languageHint, icon: 'language', run: switchLanguage},
+        {id: 'placement', label: toolbar.preferences.floating ? t().dockToolbar : t().floatToolbar, description: toolbar.preferences.floating ? t().dockToolbarHint : t().floatToolbarHint, icon: toolbar.preferences.floating ? 'pin' : 'move', run: () => toolbar.toggleDock()},
     ]);
 }
 function drawer(): void {
@@ -206,13 +214,13 @@ function drawer(): void {
     root.replaceChildren();
     const header = document.createElement('header');
     header.textContent = notebook.title;
-    header.append(button('Drawer schließen', 'close', () => { root.hidden = true; }, 'Die linke Themenübersicht schließen.'));
+    header.append(button(t().closeDrawer, 'close', () => { root.hidden = true; }, t().closeDrawerHint));
     root.append(header);
     for (const topic of notebook.topics) {
         const node = document.createElement('button');
         node.type = 'button';
         node.className = 'topic-button';
-        node.title = `Thema „${topic.title}“ öffnen: ${topic.pages.length} Seiten. Eigene Navigation pausiert „Live folgen“.`;
+        node.title = t().openTopic(topic.title, topic.pages.length);
         node.innerHTML = icon(topic.pages.some(page => page.background) ? 'pdf' : 'blank') + `<span>${escapeHtml(topic.title)}</span><small>${topic.pages.length}</small>`;
         if (topic.pages.some(page => page.id === current?.id))
             node.setAttribute('aria-current', 'page');
@@ -220,7 +228,7 @@ function drawer(): void {
         root.append(node);
     }
 }
-function dialog(title: string): HTMLDialogElement { const dialog = element<HTMLDialogElement>('viewer-dialog'); dialog.replaceChildren(); const header = document.createElement('header'), heading = document.createElement('h2'); heading.textContent = title; header.append(heading, button('Schließen', 'close', () => dialog.close())); dialog.append(header); return dialog; }
+function dialog(title: string): HTMLDialogElement { const dialog = element<HTMLDialogElement>('viewer-dialog'); dialog.replaceChildren(); const header = document.createElement('header'), heading = document.createElement('h2'); heading.textContent = title; header.append(heading, button(t().close, 'close', () => dialog.close())); dialog.append(header); return dialog; }
 function turnPage(step: number): void {
     const pages = notebook?.topics.find(topic => topic.pages.some(page => page.id === current?.id))?.pages ?? [];
     const target = pages[pages.findIndex(page => page.id === current?.id) + step];
@@ -262,14 +270,14 @@ async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> 
     if (exportController) return;
     const view = element<HTMLDialogElement>('export-dialog'), link = element<HTMLAnchorElement>('export-download');
     const controller = new AbortController(); exportController = controller;
-    element('export-progress').textContent = 'PDF wird vorbereitet …';
+    element('export-progress').textContent = t().exportPreparing;
     update();
     const read = async (path: string): Promise<Response> => {
         controller.signal.throwIfAborted();
         const timeout = window.setTimeout(() => controller.abort(), 30000);
         try {
             const response = await retryWhileBusy(() => fetch(path, {signal: controller.signal, cache: 'no-store'}), controller.signal);
-            if (!response.ok) throw new Error(response.status === 429 || response.status === 503 ? 'Der Server ist gerade ausgelastet. Bitte den Export später erneut starten.' : 'Eine Seite konnte nicht geladen werden. Bitte den Export erneut starten.');
+            if (!response.ok) throw new Error(response.status === 429 || response.status === 503 ? t().exportBusy : t().exportPageFailed);
             // Read the body before clearing its timeout, including slow downloads.
             const data = await response.arrayBuffer();
             return new Response(data, {headers: response.headers});
@@ -277,8 +285,8 @@ async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> 
     };
     try {
         const confirmed = await loadExportTopic(topic, async id => (await read(`/api/notebook/${identity}/page/${id}/export`)).json(),
-            controller.signal, (done, total) => {element('export-progress').textContent = `Seiten laden: ${done} / ${total}`;});
-        element('export-progress').textContent = 'PDF mit Hintergründen und Handschrift erzeugen …';
+            controller.signal, (done, total) => {element('export-progress').textContent = t().exportLoading(done, total);});
+        element('export-progress').textContent = t().exportBuilding;
         const {exportTopicPdf} = await import('@livemitschrift/pdf/export');
         const bytes = await exportTopicPdf(confirmed, async (asset, page) => {
             controller.signal.throwIfAborted();
@@ -293,9 +301,9 @@ async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> 
         controller.signal.throwIfAborted();
         exportUrl = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], {type: 'application/pdf'}));
         link.href = exportUrl; link.download = exportFilename(topic.title); link.hidden = false;
-        element('export-progress').textContent = 'Dein PDF ist fertig.';
+        element('export-progress').textContent = t().exportReady;
     } catch (error) {
-        if (view.open) element('export-progress').textContent = controller.signal.aborted ? 'Export abgebrochen oder Zeitlimit überschritten. Bitte erneut starten.' : `PDF-Export fehlgeschlagen: ${String(error)}`;
+        if (view.open) element('export-progress').textContent = controller.signal.aborted ? t().exportAborted : t().exportFailed(String(error));
     } finally {
         if (exportController === controller) exportController = null;
         update();
@@ -304,10 +312,10 @@ async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> 
 /** All notes of this notebook by topic and page, with backup to and import from a file. */
 function notesDialog(): void {
     if (!notebook) return;
-    const view = dialog('Meine Notizen'), all = notes.all, list = document.createElement('div');
+    const view = dialog(t().myNotes), all = notes.all, list = document.createElement('div');
     list.className = 'notes-list';
     const intro = document.createElement('p');
-    intro.textContent = all.length ? 'Nur in diesem Browser gespeichert. Sichere sie als Datei, um sie auf ein anderes Gerät mitzunehmen.' : 'Noch keine Notizen. Mit „Notiz setzen“ auf eine Stelle der Seite tippen.';
+    intro.textContent = all.length ? t().notesIntro : t().notesEmpty;
     const entry = (note: StudentNote, label: string, open: (() => void) | null): HTMLElement => {
         const row = document.createElement('div'), node = document.createElement(open ? 'button' : 'div');
         row.className = 'notes-row';
@@ -315,21 +323,21 @@ function notesDialog(): void {
         const caption = document.createElement('small'), body = document.createElement('span');
         caption.textContent = label; body.textContent = [...note.text].slice(0, 140).join('');
         node.append(caption, body);
-        if (open && node instanceof HTMLButtonElement) { node.type = 'button'; node.title = `${label} öffnen. Eigene Navigation pausiert „Live folgen“.`; node.addEventListener('click', open); }
+        if (open && node instanceof HTMLButtonElement) { node.type = 'button'; node.title = t().openNoteLocation(label); node.addEventListener('click', open); }
         row.append(node, deleteButton(note, row));
         return row;
     };
     // Deleting asks once inline: the first tap arms the button, the second deletes.
     const deleteButton = (note: StudentNote, row: HTMLElement): HTMLButtonElement => {
         const button = document.createElement('button');
-        button.type = 'button'; button.className = 'notes-delete'; button.textContent = 'Löschen';
-        button.title = 'Diese Notiz aus diesem Browser löschen. Zum Bestätigen ein zweites Mal tippen.';
+        button.type = 'button'; button.className = 'notes-delete'; button.textContent = t().delete;
+        button.title = t().deleteNoteHint;
         button.addEventListener('click', () => {
             if (button.dataset.armed !== 'true') {
-                button.dataset.armed = 'true'; button.textContent = 'Wirklich löschen?';
+                button.dataset.armed = 'true'; button.textContent = t().deleteConfirm;
                 return;
             }
-            try { notes.remove(note.id); } catch (error) { notice(`Notiz konnte nicht gelöscht werden: ${String(error)}`); return; }
+            try { notes.remove(note.id); } catch (error) { notice(t().deleteFailed(String(error))); return; }
             row.remove();
             notesLayer.render(current); update();
             backup.disabled = !notes.all.length;
@@ -340,36 +348,43 @@ function notesDialog(): void {
     for (const topic of notebook.topics) for (const [index, page] of topic.pages.entries()) {
         known.add(page.id);
         for (const {note, number} of pageNotes(all, page.id))
-            list.append(entry(note, `${topic.title} · Seite ${index + 1} · Notiz ${number}`, () => { view.close(); choosePage(page); notesLayer.show(note, number); }));
+            list.append(entry(note, t().noteLocation(topic.title, index + 1, number), () => { view.close(); choosePage(page); notesLayer.show(note, number); }));
     }
     const orphaned = all.filter(note => !known.has(note.pageId));
-    for (const note of orphaned) list.append(entry(note, 'Entfernte Seite', null));
+    for (const note of orphaned) list.append(entry(note, t().removedPage, null));
     const actions = document.createElement('div'), backup = document.createElement('button'), load = document.createElement('button'), file = document.createElement('input');
     actions.className = 'dialog-actions';
-    backup.type = 'button'; backup.textContent = 'Notizen speichern'; backup.title = 'Alle Notizen dieses Notizbuchs als Datei herunterladen.'; backup.disabled = !all.length;
+    backup.type = 'button'; backup.textContent = t().notesBackup; backup.title = t().notesBackupHint; backup.disabled = !all.length;
     backup.addEventListener('click', () => {
         const url = URL.createObjectURL(new Blob([serializeNotes(notes.all, notebook?.title ?? '')], {type: 'application/json'}));
         const link = document.createElement('a');
-        link.href = url; link.download = exportFilename(`${notebook?.title ?? 'Notizbuch'} – Notizen`).replace(/\.pdf$/, '.json');
+        link.href = url; link.download = exportFilename(t().notesFileName(notebook?.title ?? t().notebookFallbackName)).replace(/\.pdf$/, '.json');
         link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true;
-    load.type = 'button'; load.textContent = 'Notizen laden'; load.title = 'Notizen aus einer gespeicherten Datei übernehmen; vorhandene bleiben erhalten.';
+    load.type = 'button'; load.textContent = t().notesLoad; load.title = t().notesLoadHint;
     load.addEventListener('click', () => file.click());
     file.addEventListener('change', () => { void (async () => {
         const chosen = file.files?.[0];
         if (!chosen) return;
         try {
-            if (chosen.size > 4_000_000) throw new Error('Die Datei ist zu groß.');
+            if (chosen.size > 4_000_000) throw new Error(t().notesFileTooLarge);
             const result = mergeNotes(notes.all, parseNotes(await chosen.text()));
             notes.replace(result.notes);
             view.close(); notesLayer.render(current); update();
-            notice(`${result.added} Notizen übernommen, ${result.updated} aktualisiert.`);
-        } catch (error) { notice(`Notizen konnten nicht geladen werden: ${String(error)}`); }
+            notice(t().notesLoaded(result.added, result.updated));
+        } catch (error) { notice(t().notesLoadFailed(String(error))); }
     })(); });
     actions.append(load, backup, file);
     view.append(intro, list, actions);
     view.showModal();
+}
+/** Switch between German and English; the page reloads, all state is kept in storage. */
+function switchLanguage(): void {
+    persist();
+    try { localStorage.setItem(localeKey, currentLocale() === 'de' ? 'en' : 'de'); }
+    catch { notice(t().notesStorageUnavailable); return; }
+    location.reload();
 }
 function zoomMenu(): void {
     // In the bar, or behind "…" when the action sits in the overflow menu.
@@ -377,14 +392,14 @@ function zoomMenu(): void {
     openZoomMenu(zoom, anchor);
 }
 function pagePicker(pages: NotePage[], index: number): void {
-    const view = dialog('Seiten'), label = document.createElement('label');
-    label.textContent = `Seite (1–${pages.length})`;
+    const view = dialog(t().pages), label = document.createElement('label');
+    label.textContent = t().pageRange(pages.length);
     const jump = document.createElement('input');
     jump.type = 'number';
     jump.min = '1';
     jump.max = String(pages.length);
     jump.value = String(index + 1);
-    jump.title = 'Seitennummer eingeben und mit Enter öffnen. Eigene Navigation pausiert „Live folgen“.';
+    jump.title = t().pageJumpHint;
     label.append(jump);
     view.append(label);
     jump.addEventListener('keydown', event => { if (event.key === 'Enter') {
@@ -396,13 +411,13 @@ function pagePicker(pages: NotePage[], index: number): void {
     } });
     const previews = new PageThumbnails(view, readPdf, true, async page => {
         const response = await fetch(`/api/notebook/${identity}/page/${page.id}/preview`);
-        if (!response.ok) throw new Error('Vorschau nicht verfügbar.');
+        if (!response.ok) throw new Error(t().previewUnavailable);
         const value: unknown = await response.json();
-        if (!validSyncPage(value) || value.id !== page.id) throw new Error('Ungültige Vorschau.');
+        if (!validSyncPage(value) || value.id !== page.id) throw new Error(t().previewInvalid);
         return value;
     }, async asset => {
         const response = await fetch(`/api/notebook/${identity}/image/${asset}`);
-        if (!response.ok) throw new Error('Bild nicht verfügbar.');
+        if (!response.ok) throw new Error(t().imageUnavailable);
         return response.blob();
     });
     view.addEventListener('close', () => previews.dispose(), { once: true });
@@ -414,8 +429,8 @@ function pagePicker(pages: NotePage[], index: number): void {
         node.className = 'thumbnail';
         if (i === index)
             node.setAttribute('aria-current', 'page');
-        node.setAttribute('aria-label', `Seite ${i + 1}`);
-        node.title = `Seite ${i + 1} öffnen. Eigene Navigation pausiert „Live folgen“.`;
+        node.setAttribute('aria-label', t().page(i + 1));
+        node.title = t().openPage(i + 1);
         const preview = document.createElement('canvas');
         previews.add(preview, page);
         node.append(preview, document.createTextNode(String(i + 1)));
@@ -493,7 +508,7 @@ const connection = new PagedConnection(url, receive, page => {
 }, next => { state = next; if (next !== 'live') laser.clear(); update(); if (next === 'live')
     element('notice').hidden = true;
 else if (next === 'error')
-    notice('Das Notizbuch konnte nicht geladen werden. Bitte den Link prüfen und erneut öffnen.'); }, loading => {paper.dataset.loading = String(loading); paper.setAttribute('aria-busy', String(loading));});
+    notice(t().notebookUnavailable); }, loading => {paper.dataset.loading = String(loading); paper.setAttribute('aria-busy', String(loading));});
 element('follow-return').addEventListener('click', () => { follow = true; followPosition(); update(); persist(); });
 element('notice-close').addEventListener('click', () => { element('notice').hidden = true; });
 element('export-close').addEventListener('click', () => element<HTMLDialogElement>('export-dialog').close());
@@ -537,7 +552,7 @@ window.addEventListener('pageshow', event => { if (event.persisted)
 // Unexpected errors: a short message for students, details in the console.
 function unexpected(detail: unknown): void {
     console.error(detail);
-    notice('Etwas ist schiefgelaufen. Bitte die Seite neu laden.');
+    notice(t().unexpected);
 }
 window.addEventListener('error', event => unexpected(event.error ?? event.message));
 window.addEventListener('unhandledrejection', event => unexpected(event.reason));
