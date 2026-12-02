@@ -87,6 +87,37 @@ Both tests write JSON reports to the ignored `output/load-test/` directory. They
 measure protocol delivery over real sockets. They do not measure browser
 rendering, pen-to-screen latency or a real WAN.
 
+## VM deployment behind a proxy (macOS, Lima)
+
+`deploy/vm` (nginx, nftables, systemd, `lmctl`) cannot run in CI. CI only checks
+that its nginx allow list matches the backend's routes
+(`backend/tests/test_deploy_routes.py`) and runs `shellcheck` on its scripts.
+Run the VM test when something under `deploy/vm/` changes, before putting a VM
+into service, and after major Debian, nginx or Docker updates:
+
+```sh
+brew install lima                                   # once
+.venv/bin/python scripts/create_pdf_test_slide.py   # once
+.venv/bin/python scripts/test_vm_deployment.py      # pulls the release image of package.json's version
+.venv/bin/python scripts/test_vm_deployment.py --build   # image from the working tree (slower)
+```
+
+It creates a disposable Debian 13 VM, installs with the unchanged `install.sh`
+and checks from the Mac, which plays the organisation's proxy:
+
+- the live load test through nginx: one writer and 70 readers from one address,
+  with reconnects and PDF requests;
+- every `lmctl` switch, including that a running publisher is disconnected;
+- maintenance with and without nginx, with the info page;
+- the allow list, path tricks, unknown host names and foreign origins;
+- firewall: only the proxy reaches port 443, lockdown, no container egress,
+  no direct backend port, client address from `X-Forwarded-For`;
+- that the switched state survives a reboot.
+
+It ends with `VM_DEPLOYMENT_PASS` and deletes the VM (`--keep` keeps it). It takes
+about five minutes, longer with `--build`. Not covered: Proxmox, a real
+organisation proxy and the Mac app against the switches.
+
 ## Manual checklist
 
 Run these checks with a release build and an isolated or disposable notebook.
