@@ -1,4 +1,4 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, ViewportInkRenderer } from '@livemitschrift/core';
+import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
 import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
@@ -24,6 +24,7 @@ import { publisherKey, publisherServer, withdrawFromServer } from './publisher-a
 import { DeltaPublisher } from './delta-publisher.js';
 import type { SharingState } from './sharing-state.js';
 import { InputMetrics } from './input-metrics.js';
+import { PointerProbe } from './pointer-probe.js';
 import { InputDiagnostics } from './input-diagnostics.js';
 import { penPreferences, updatedWritingPins, withWidthMenu, writingActionGroup, writingActionIds } from './pen-presets.js';
 import type { PenPreferences } from './pen-presets.js';
@@ -236,6 +237,7 @@ class Editor {
         const mapping = (x: number, y: number, pressure: number) => this.renderer.toPoint(x, y, pressure);
         this.input = nativeInputAvailable() ? new NativePenInput(this.canvas, this.viewport, this.pageSize, handlers, mapping) : new PenInput(this.canvas, this.pageSize, handlers, mapping);
         this.diagnostics = new InputDiagnostics(this.metrics, () => this.input.finish(), this.persistent && nativeInputAvailable(), enabled => this.preference('input-high-rate', String(enabled)), report);
+        if (!nativeInputAvailable()) this.observeDialogPointer(element<HTMLDialogElement>('diagnostics-dialog'));
         this.bind();
         this.updateToolbar();
         this.status();
@@ -1907,6 +1909,47 @@ class Editor {
         element<HTMLInputElement>('share-remember').disabled = this.sharing;
         element<HTMLButtonElement>('share-load-key').disabled = this.sharing;
     }
+    /** The modal pen check makes the page inert; without AppKit it must read Pointer Events itself. */
+    private observeDialogPointer(dialog: HTMLDialogElement): void {
+        for (const type of ['pointerdown', 'pointermove', 'pointerup'] as const)
+            dialog.addEventListener(type, event => {
+                if (event.pointerType === 'touch') return;
+                const samples = type === 'pointermove' && typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents().length : 1;
+                this.observe(pointerObservation(event, samples || 1, type === 'pointerdown' || (type === 'pointermove' && event.buttons !== 0)));
+            });
+        dialog.addEventListener('contextmenu', event => event.preventDefault());
+        this.probePenRate(dialog);
+    }
+    /**
+     * Pen rate and precision without AppKit, measured while writing on the page,
+     * where pointer capture keeps strokes whole. The pen check shows the result.
+     */
+    private probePenRate(dialog: HTMLDialogElement): void {
+        const probe = new PointerProbe();
+        for (const row of dialog.querySelectorAll<HTMLElement>('.pointer-probe')) row.hidden = false;
+        // The rate comparison switches AppKit coalescing and exists only on macOS.
+        element('input-rate-section').hidden = true;
+        const paint = (): void => {
+            const result = probe.result();
+            if (!result) return;
+            element('point-rate').textContent = result.pointsPerSecond === null ? t().pointRateShort
+                : t().pointRateValue(formatNumber(Math.round(result.pointsPerSecond)), formatNumber(result.points), result.strokes, formatNumber(Math.round(result.seconds * 10) / 10));
+            element('coordinates').textContent = result.fractional ? t().coordinatesFractional : t().coordinatesWhole;
+        };
+        new MutationObserver(paint).observe(dialog, {attributes: true, attributeFilter: ['open']});
+        this.canvas.addEventListener('pointerdown', event => {
+            if (event.pointerType !== 'pen') return;
+            probe.start();
+            probe.add([{x: event.clientX, y: event.clientY, time: event.timeStamp}], window.devicePixelRatio || 1);
+        });
+        this.canvas.addEventListener('pointermove', event => {
+            if (event.pointerType !== 'pen' || event.buttons === 0) return;
+            const samples = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+            probe.add((samples.length ? samples : [event]).map(sample => ({x: sample.clientX, y: sample.clientY, time: sample.timeStamp})), window.devicePixelRatio || 1);
+        });
+        for (const type of ['pointerup', 'pointercancel'] as const)
+            this.canvas.addEventListener(type, event => { if (event.pointerType === 'pen') probe.end(); });
+    }
     private observe(observation: InputObservation): void {
         this.metrics.observe(observation);
         this.latestInput = observation;
@@ -1925,9 +1968,9 @@ class Editor {
         element<HTMLMeterElement>('pressure-meter').value = sample.pressure;
         element('pressure').textContent = sample.pressure.toFixed(3);
         element('pressure-range').textContent = Number.isFinite(this.minimum) ? `${this.minimum.toFixed(3)} – ${this.maximum.toFixed(3)}` : '—';
-        element('event').textContent = sample.phase; element('buttons').textContent = `${sample.button} / ${sample.buttons}`;
+        element('event').textContent = sample.pointerId === undefined ? sample.phase : `${sample.phase} · #${sample.pointerId}${sample.primary === false ? ` (${t().pointerNotPrimary})` : ''}`; element('buttons').textContent = `${sample.button} / ${sample.buttons}`;
         element('samples').textContent = String(sample.sampleCount);
-        element('input-note').textContent = sample.pointerType === 'pen' ? t().penNote : t().mouseNote;
+        element('input-note').textContent = sample.pointerType === 'pen' ? t().penNote : sample.source === 'appkit' ? t().mouseNote : t().windowsInkNote;
     }
     private async prepareClose(): Promise<void> {
         if (this.closing)

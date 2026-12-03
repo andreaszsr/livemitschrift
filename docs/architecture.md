@@ -70,6 +70,14 @@ system does not support collaborative editing.
     heads are detours within the axis stroke. Snapping rounds defining points
     to the page's grid spacing (5 mm without a grid); it also applies to the
     ends of hold-to-straighten lines.
+  - Without the adapter (the experimental Windows build, #95) `PenInput` in
+    `packages/core` reads Pointer Events; Windows Ink must be on. It mirrors the
+    adapter: the barrel button and the eraser end erase temporarily, the context
+    menu is suppressed, and a stroke whose release got lost never blocks later
+    input. Chromium on Windows reports pen positions in whole pixels, so pen
+    positions are averaged over the last four samples (about 15 ms at 240
+    samples/s) before they are stored; strokes still start and end at the
+    reported positions.
 - **Rendering.** Strokes are smoothed when drawn; the stored points stay unchanged.
   - Page grid: a CSS background layer below the PDF and ink canvases, sized in
     container query units of the paper, so it zooms without redrawing. Grid
