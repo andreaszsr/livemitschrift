@@ -28,3 +28,14 @@ test('error codes from the Rust layer are translated; other errors stay as they 
   } finally { setLocale('de'); }
   assert.equal(formatNumber(2.5), '2,5');
 });
+
+test('shortcut hints follow the platform', () => {
+  // Node reports the host platform: CI on Windows and Linux checks the Strg/Ctrl
+  // names, a Mac checks ⌘.
+  const mac = /Mac/.test(navigator.platform || navigator.userAgent);
+  assert.match(desktopCatalogs.de.copyHint, mac ? /⌘C/ : /Strg\+C/);
+  assert.match(desktopCatalogs.en.zoomHint, mac ? /⌘9/ : /Ctrl\+9/);
+  assert.match(desktopCatalogs.en.imageHint, mac ? /Finder/ : /Explorer/);
+  if (!mac) for (const catalog of Object.values(desktopCatalogs))
+    for (const value of Object.values(catalog)) if (typeof value === 'string') assert.doesNotMatch(value, /⌘|⌫/);
+});

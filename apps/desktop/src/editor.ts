@@ -1927,6 +1927,8 @@ class Editor {
     private probePenRate(dialog: HTMLDialogElement): void {
         const probe = new PointerProbe();
         for (const row of dialog.querySelectorAll<HTMLElement>('.pointer-probe')) row.hidden = false;
+        // The rate comparison switches AppKit coalescing and exists only on macOS.
+        element('input-rate-section').hidden = true;
         const paint = (): void => {
             const result = probe.result();
             if (!result) return;
@@ -1968,7 +1970,7 @@ class Editor {
         element('pressure-range').textContent = Number.isFinite(this.minimum) ? `${this.minimum.toFixed(3)} – ${this.maximum.toFixed(3)}` : '—';
         element('event').textContent = sample.pointerId === undefined ? sample.phase : `${sample.phase} · #${sample.pointerId}${sample.primary === false ? ` (${t().pointerNotPrimary})` : ''}`; element('buttons').textContent = `${sample.button} / ${sample.buttons}`;
         element('samples').textContent = String(sample.sampleCount);
-        element('input-note').textContent = sample.pointerType === 'pen' ? t().penNote : t().mouseNote;
+        element('input-note').textContent = sample.pointerType === 'pen' ? t().penNote : sample.source === 'appkit' ? t().mouseNote : t().windowsInkNote;
     }
     private async prepareClose(): Promise<void> {
         if (this.closing)

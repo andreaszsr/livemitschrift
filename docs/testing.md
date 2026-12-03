@@ -140,6 +140,12 @@ Button names are quoted as they appear in the German UI.
 - **Interruptions.** Lifting the pen outside the page or moving the pointer
   away mid-stroke ends the stroke cleanly.
 - **Offline start.** The app starts and draws with no server and no internet.
+- **Windows (experimental, #95).** Install the unsigned installer from the
+  "Windows build (experimental)" workflow. With Windows Ink on, the pen test
+  shows **Stift (Pointer Events)**, a varying pressure, and after some writing
+  on the page about 240 "Punkte/s beim Schreiben". Both stylus buttons and the
+  eraser end erase, no context menu appears, and the pen still writes after
+  using a menu. Hints show Strg instead of ⌘.
 
 ### Export
 

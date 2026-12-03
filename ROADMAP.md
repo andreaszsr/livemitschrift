@@ -21,8 +21,9 @@ order is a rough priority, not a promise.
 
 ## Not planned
 
-- Windows or Linux desktop builds. The code keeps portable modules separate, but
-  only macOS is built and tested.
+- Windows or Linux desktop releases. The code keeps portable modules separate,
+  but only macOS is released. An experimental Windows build (#95) runs in CI
+  for manual tests; it is unsigned and not part of releases.
 - Concurrent writers or collaborative editing.
 - Multiple backend workers or horizontal scaling.
 - An automatic app updater.
