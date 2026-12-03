@@ -118,6 +118,23 @@ It ends with `VM_DEPLOYMENT_PASS` and deletes the VM (`--keep` keeps it). It tak
 about five minutes, longer with `--build`. Not covered: Proxmox, a real
 organisation proxy and the Mac app against the switches.
 
+## Unsigned desktop builds
+
+The "Desktop builds (experimental)" workflow runs for pull requests that touch
+the desktop app or shared packages, for such pushes to `main`, and on demand. It
+uploads two artifacts for 14 days (downloads need a GitHub account):
+
+- `livemitschrift-windows-unsigned`: NSIS installer. SmartScreen warns; choose
+  "Weitere Informationen" → "Trotzdem ausführen". Windows Ink must be on.
+- `livemitschrift-macos-unsigned`: ad-hoc signed DMG for Apple Silicon. On first
+  start macOS refuses it; open it via System Settings → Privacy & Security →
+  "Open Anyway". Each build has a new ad-hoc identity, so macOS asks once
+  whether the app may read a key saved in the Keychain.
+
+They are not releases. They open the normal app data of an installed
+LiveMitschrift, so back up first ("Notizbuch sichern") or test on a separate
+user account when a build comes from an unmerged pull request.
+
 ## Manual checklist
 
 Run these checks with a release build and an isolated or disposable notebook.
@@ -141,7 +158,7 @@ Button names are quoted as they appear in the German UI.
   away mid-stroke ends the stroke cleanly.
 - **Offline start.** The app starts and draws with no server and no internet.
 - **Windows (experimental, #95).** Install the unsigned installer from the
-  "Windows build (experimental)" workflow. With Windows Ink on, the pen test
+  "Desktop builds (experimental)" workflow. With Windows Ink on, the pen test
   shows **Stift (Pointer Events)**, a varying pressure, and after some writing
   on the page about 240 "Punkte/s beim Schreiben". Both stylus buttons and the
   eraser end erase, no context menu appears, and the pen still writes after
