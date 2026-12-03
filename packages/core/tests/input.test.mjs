@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PenInput } from "../dist/index.js";
+import { PenInput, PositionSmoother } from "../dist/index.js";
 
 class TestCanvas extends EventTarget {
   captured = new Set();
@@ -38,10 +38,12 @@ test("pen samples preserve pressure and document coordinates until pen up", () =
   dispatch("pointerdown");
   dispatch("pointermove", { clientX: 110, clientY: 220, pressure: 0.8 });
   dispatch("pointerup", { clientX: 160, clientY: 320, pressure: 0, buttons: 0 });
+  // Positions are averaged over the recent samples; the stroke still starts
+  // and ends exactly at the reported pen positions.
   assert.deepEqual(operations, [
     ["start", { x: 100, y: 200, pressure: 0.7 }],
-    ["points", [{ x: 200, y: 400, pressure: 0.8 }]],
-    ["points", [{ x: 300, y: 600, pressure: 0.8 }]],
+    ["points", [{ x: 150, y: 300, pressure: 0.8 }]],
+    ["points", [{ x: 200, y: 400, pressure: 0.8 }, { x: 250, y: 500, pressure: 0.8 }, { x: 300, y: 600, pressure: 0.8 }]],
     ["end"],
   ]);
   assert.equal(canvas.captured.size, 0);
@@ -57,8 +59,8 @@ test("coalesced pen samples stay ordered", () => {
     ],
   });
   assert.deepEqual(operations[1], ["points", [
-    { x: 120, y: 240, pressure: 0.6 },
-    { x: 140, y: 280, pressure: 0.9 },
+    { x: 110, y: 220, pressure: 0.6 },
+    { x: 120, y: 240, pressure: 0.9 },
   ]]);
 });
 
@@ -132,7 +134,7 @@ test("an empty coalesced batch falls back to the original event", () => {
   dispatch("pointerdown");
   dispatch("pointermove", { clientX: 110, getCoalescedEvents: () => [] });
   assert.equal(operations[1][0], "points");
-  assert.equal(operations[1][1][0].x, 200);
+  assert.equal(operations[1][1][0].x, 150);
   assert.equal(observations[1].coalesced, true);
   assert.equal(observations[1].sampleCount, 1);
 });
@@ -202,4 +204,34 @@ test("a mouse right click is not an eraser", () => {
   dispatch("pointerdown", { pointerType: "mouse", button: 2, buttons: 2, pressure: 0.5 });
   dispatch("pointermove", { pointerType: "mouse", button: -1, buttons: 2 });
   assert.deepEqual(operations, []);
+});
+
+test("mouse positions are not smoothed", () => {
+  const { operations, dispatch } = setup();
+  dispatch("pointerdown", { pointerType: "mouse" });
+  dispatch("pointermove", { pointerType: "mouse", clientX: 110, clientY: 220 });
+  assert.deepEqual(operations[1], ["points", [{ x: 200, y: 400, pressure: 0.5 }]]);
+});
+
+test("smoothing cancels whole-pixel wobble on a straight diagonal", () => {
+  // A 45° line at 0.6 px per sample, rounded to whole pixels like Chromium on Windows.
+  const smoother = new PositionSmoother();
+  const rounded = Array.from({ length: 40 }, (_, index) => Math.round(index * 0.6));
+  const output = rounded.map(value => smoother.push(value, value));
+  const steps = rounded.slice(1).map((value, index) => value - rounded[index]);
+  const smoothSteps = output.slice(1).map((point, index) => point.x - output[index].x);
+  // Raw steps alternate between 0 and 1 px; smoothed steps stay near 0.6 px.
+  assert.deepEqual(new Set(steps), new Set([0, 1]));
+  for (const step of smoothSteps.slice(4)) assert.ok(step >= 0.25 && step <= 0.75, `step ${step}`);
+});
+
+test("smoothing starts unchanged and flushes onto the last sample", () => {
+  const smoother = new PositionSmoother(4);
+  assert.deepEqual(smoother.push(0, 0), { x: 0, y: 0 });
+  smoother.push(4, 0);
+  smoother.push(8, 0);
+  assert.deepEqual(smoother.push(12, 0), { x: 6, y: 0 });
+  assert.deepEqual(smoother.flush(), [{ x: 8, y: 0 }, { x: 10, y: 0 }, { x: 12, y: 0 }]);
+  // After a flush the next stroke starts fresh.
+  assert.deepEqual(smoother.push(100, 100), { x: 100, y: 100 });
 });

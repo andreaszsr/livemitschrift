@@ -58,10 +58,50 @@ function penBarrel(event: PointerEvent): boolean {
   return event.pointerType === "pen" && (event.buttons & 2) !== 0;
 }
 
+/**
+ * Moving average over the last few pen positions. Chromium on Windows reports
+ * pen positions in whole pixels; at 240 samples/s neighbours lie only 1–5 px
+ * apart, so the rounding turns into visible wobble. Four samples (about 15 ms)
+ * cancel it while keeping corners. The stroke still starts and ends exactly at
+ * the reported positions: the first sample passes unchanged and `flush` lets
+ * the average converge onto the last one.
+ */
+export class PositionSmoother {
+  private recent: Array<{x: number; y: number}> = [];
+
+  constructor(private readonly window = 4) {}
+
+  reset(): void {this.recent = [];}
+
+  push(x: number, y: number): {x: number; y: number} {
+    this.recent.push({x, y});
+    if (this.recent.length > this.window) this.recent.shift();
+    return this.average();
+  }
+
+  /** Remaining positions from the current average to the last sample. */
+  flush(): Array<{x: number; y: number}> {
+    const tail: Array<{x: number; y: number}> = [];
+    while (this.recent.length > 1) {
+      this.recent.shift();
+      tail.push(this.average());
+    }
+    this.recent = [];
+    return tail;
+  }
+
+  private average(): {x: number; y: number} {
+    let x = 0, y = 0;
+    for (const position of this.recent) {x += position.x; y += position.y;}
+    return {x: x / this.recent.length, y: y / this.recent.length};
+  }
+}
+
 export class PenInput {
   private pointerId: number | null = null;
   private lastPoint: Point | null = null;
   private temporaryEraser = false;
+  private readonly smoother = new PositionSmoother();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -119,13 +159,31 @@ export class PenInput {
     this.handlers.temporaryTool?.(pressed ? "eraser" : null);
   }
 
-  private point(event: PointerEvent, releasing = false): Point {
-    const pressure = event.pointerType === "pen"
+  private pressure(event: PointerEvent, releasing = false): number {
+    return event.pointerType === "pen"
       ? releasing ? this.lastPoint?.pressure ?? 0.5 : event.pressure
       : 0.5;
-    if (this.mapPoint) return this.mapPoint(event.clientX, event.clientY, pressure);
-    return toDocumentPoint(event.clientX, event.clientY, pressure,
-      this.canvas.getBoundingClientRect(), this.page);
+  }
+
+  private mapped(x: number, y: number, pressure: number): Point {
+    if (this.mapPoint) return this.mapPoint(x, y, pressure);
+    return toDocumentPoint(x, y, pressure, this.canvas.getBoundingClientRect(), this.page);
+  }
+
+  /** First point of a stroke; it also restarts the pen smoothing. */
+  private firstPoint(event: PointerEvent): Point {
+    this.smoother.reset();
+    const position = this.smoother.push(event.clientX, event.clientY);
+    return this.mapped(position.x, position.y, this.pressure(event));
+  }
+
+  /** Pen positions are smoothed; mouse positions pass unchanged. */
+  private samplePoints(sample: PointerEvent, releasing: boolean): Point[] {
+    const pressure = this.pressure(sample, releasing);
+    if (sample.pointerType !== "pen") return [this.mapped(sample.clientX, sample.clientY, pressure)];
+    const positions = [this.smoother.push(sample.clientX, sample.clientY)];
+    if (releasing) positions.push(...this.smoother.flush());
+    return positions.map(position => this.mapped(position.x, position.y, pressure));
   }
 
   private start(event: PointerEvent): void {
@@ -147,7 +205,7 @@ export class PenInput {
     event.preventDefault();
     if (event.pointerType === "pen") this.setTemporaryEraser(eraser);
     this.pointerId = event.pointerId;
-    this.lastPoint = this.point(event);
+    this.lastPoint = this.firstPoint(event);
     this.canvas.setPointerCapture(event.pointerId);
     this.handlers.start(this.lastPoint);
   }
@@ -166,7 +224,7 @@ export class PenInput {
       // geometry to an eraser gesture; continue with a new stroke.
       this.handlers.end();
       this.setTemporaryEraser(!this.temporaryEraser);
-      this.lastPoint = this.point(event);
+      this.lastPoint = this.firstPoint(event);
       this.handlers.start(this.lastPoint);
       return;
     }
@@ -174,11 +232,12 @@ export class PenInput {
     // alone is not a reliable cancellation signal for generated input events.
     const points: Point[] = [];
     for (const sample of samples.length ? samples : [event]) {
-      const point = this.point(sample, releasing);
-      if (point.x === this.lastPoint?.x && point.y === this.lastPoint.y
-        && point.pressure === this.lastPoint.pressure) continue;
-      points.push(point);
-      this.lastPoint = point;
+      for (const point of this.samplePoints(sample, releasing)) {
+        if (point.x === this.lastPoint?.x && point.y === this.lastPoint.y
+          && point.pressure === this.lastPoint.pressure) continue;
+        points.push(point);
+        this.lastPoint = point;
+      }
     }
     if (points.length) this.handlers.points(points);
   }
