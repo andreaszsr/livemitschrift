@@ -1,17 +1,22 @@
 export interface ProbeSample {x: number; y: number; time: number}
-export interface ProbeResult {pointsPerSecond: number | null; seconds: number; points: number; fractional: boolean}
+export interface ProbeResult {pointsPerSecond: number | null; seconds: number; points: number; strokes: number; fractional: boolean}
 
 /**
- * Measures one pen contact in the Pointer Events pen check: the sample rate and
- * whether positions carry sub-pixel precision. Coordinates stay in memory only.
+ * Measures pen contacts for the Pointer Events pen check: the sample rate and
+ * whether positions carry sub-pixel precision. The rate sums all strokes since
+ * the start, so short strokes still count. Coordinates stay in memory only.
  */
 export class PointerProbe {
   private first: number | null = null;
   private last: number | null = null;
+  private strokePoints = 0;
+  private intervals = 0;
+  private milliseconds = 0;
   private points = 0;
+  private strokes = 0;
   private fractional = false;
 
-  start(): void {this.first = this.last = null; this.points = 0; this.fractional = false;}
+  start(): void {this.end(); this.first = this.last = null; this.strokePoints = 0;}
 
   /** Adds the coalesced samples of one event; client pixels are CSS pixels scaled by `ratio`. */
   add(samples: readonly ProbeSample[], ratio: number): void {
@@ -23,14 +28,26 @@ export class PointerProbe {
       if (offset(sample.x) > 0.01 || offset(sample.y) > 0.01) this.fractional = true;
       this.first ??= sample.time;
       this.last = sample.time;
-      this.points++;
+      this.strokePoints++;
     }
   }
 
+  /** Completes the current stroke; a single sample has no duration and is not counted. */
+  end(): void {
+    if (this.first !== null && this.last !== null && this.strokePoints > 1 && this.last > this.first) {
+      this.intervals += this.strokePoints - 1;
+      this.milliseconds += this.last - this.first;
+      this.points += this.strokePoints;
+      this.strokes++;
+    }
+    this.first = this.last = null;
+    this.strokePoints = 0;
+  }
+
   result(): ProbeResult | null {
-    if (this.first === null || this.last === null || this.points === 0) return null;
-    const seconds = (this.last - this.first) / 1000;
-    // Rates from contacts shorter than a quarter second are mostly noise.
-    return {pointsPerSecond: seconds >= 0.25 ? (this.points - 1) / seconds : null, seconds, points: this.points, fractional: this.fractional};
+    if (!this.strokes) return null;
+    const seconds = this.milliseconds / 1000;
+    // Rates from less than a quarter second of contact are mostly noise.
+    return {pointsPerSecond: seconds >= 0.25 ? this.intervals / seconds : null, seconds, points: this.points, strokes: this.strokes, fractional: this.fractional};
   }
 }

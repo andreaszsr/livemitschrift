@@ -25,7 +25,6 @@ import { DeltaPublisher } from './delta-publisher.js';
 import type { SharingState } from './sharing-state.js';
 import { InputMetrics } from './input-metrics.js';
 import { PointerProbe } from './pointer-probe.js';
-import type { ProbeResult, ProbeSample } from './pointer-probe.js';
 import { InputDiagnostics } from './input-diagnostics.js';
 import { penPreferences, updatedWritingPins, withWidthMenu, writingActionGroup, writingActionIds } from './pen-presets.js';
 import type { PenPreferences } from './pen-presets.js';
@@ -1912,27 +1911,42 @@ class Editor {
     }
     /** The modal pen check makes the page inert; without AppKit it must read Pointer Events itself. */
     private observeDialogPointer(dialog: HTMLDialogElement): void {
-        const probe = new PointerProbe();
-        for (const row of dialog.querySelectorAll<HTMLElement>('.pointer-probe')) row.hidden = false;
-        const probeSamples = (events: PointerEvent[]): ProbeSample[] => events.map(sample => ({x: sample.clientX, y: sample.clientY, time: sample.timeStamp}));
         for (const type of ['pointerdown', 'pointermove', 'pointerup'] as const)
             dialog.addEventListener(type, event => {
                 if (event.pointerType === 'touch') return;
-                const coalesced = type === 'pointermove' && typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
-                const contact = type === 'pointerdown' || (type === 'pointermove' && event.buttons !== 0);
-                this.observe(pointerObservation(event, coalesced.length || 1, contact));
-                if (event.pointerType !== 'pen') return;
-                if (type === 'pointerdown') probe.start();
-                if (contact) probe.add(probeSamples(coalesced.length ? coalesced : [event]), window.devicePixelRatio || 1);
-                if (type === 'pointerup') this.paintProbe(probe.result());
+                const samples = type === 'pointermove' && typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents().length : 1;
+                this.observe(pointerObservation(event, samples || 1, type === 'pointerdown' || (type === 'pointermove' && event.buttons !== 0)));
             });
         dialog.addEventListener('contextmenu', event => event.preventDefault());
+        this.probePenRate(dialog);
     }
-    private paintProbe(result: ProbeResult | null): void {
-        if (!result) return;
-        element('point-rate').textContent = result.pointsPerSecond === null ? t().pointRateShort
-            : t().pointRateValue(formatNumber(Math.round(result.pointsPerSecond)), result.points, result.seconds.toFixed(1));
-        element('coordinates').textContent = result.fractional ? t().coordinatesFractional : t().coordinatesWhole;
+    /**
+     * Pen rate and precision without AppKit, measured while writing on the page,
+     * where pointer capture keeps strokes whole. The pen check shows the result.
+     */
+    private probePenRate(dialog: HTMLDialogElement): void {
+        const probe = new PointerProbe();
+        for (const row of dialog.querySelectorAll<HTMLElement>('.pointer-probe')) row.hidden = false;
+        const paint = (): void => {
+            const result = probe.result();
+            if (!result) return;
+            element('point-rate').textContent = result.pointsPerSecond === null ? t().pointRateShort
+                : t().pointRateValue(formatNumber(Math.round(result.pointsPerSecond)), formatNumber(result.points), result.strokes, formatNumber(Math.round(result.seconds * 10) / 10));
+            element('coordinates').textContent = result.fractional ? t().coordinatesFractional : t().coordinatesWhole;
+        };
+        new MutationObserver(paint).observe(dialog, {attributes: true, attributeFilter: ['open']});
+        this.canvas.addEventListener('pointerdown', event => {
+            if (event.pointerType !== 'pen') return;
+            probe.start();
+            probe.add([{x: event.clientX, y: event.clientY, time: event.timeStamp}], window.devicePixelRatio || 1);
+        });
+        this.canvas.addEventListener('pointermove', event => {
+            if (event.pointerType !== 'pen' || event.buttons === 0) return;
+            const samples = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+            probe.add((samples.length ? samples : [event]).map(sample => ({x: sample.clientX, y: sample.clientY, time: sample.timeStamp})), window.devicePixelRatio || 1);
+        });
+        for (const type of ['pointerup', 'pointercancel'] as const)
+            this.canvas.addEventListener(type, event => { if (event.pointerType === 'pen') probe.end(); });
     }
     private observe(observation: InputObservation): void {
         this.metrics.observe(observation);
