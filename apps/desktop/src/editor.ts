@@ -1936,7 +1936,7 @@ class Editor {
         element<HTMLMeterElement>('pressure-meter').value = sample.pressure;
         element('pressure').textContent = sample.pressure.toFixed(3);
         element('pressure-range').textContent = Number.isFinite(this.minimum) ? `${this.minimum.toFixed(3)} – ${this.maximum.toFixed(3)}` : '—';
-        element('event').textContent = sample.phase; element('buttons').textContent = `${sample.button} / ${sample.buttons}`;
+        element('event').textContent = sample.pointerId === undefined ? sample.phase : `${sample.phase} · #${sample.pointerId}${sample.primary === false ? ` (${t().pointerNotPrimary})` : ''}`; element('buttons').textContent = `${sample.button} / ${sample.buttons}`;
         element('samples').textContent = String(sample.sampleCount);
         element('input-note').textContent = sample.pointerType === 'pen' ? t().penNote : t().mouseNote;
     }

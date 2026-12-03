@@ -391,6 +391,7 @@ const de = {
     presetDuplicates: 'Bitte unterschiedliche Farben und Strichdicken wählen.',
     // Pen diagnostics
     devicePen: 'Stift',
+    pointerNotPrimary: 'nicht primär',
     deviceMouse: 'Maus',
     penNote: 'Druckvariation und Schreibgefühl manuell prüfen.',
     mouseNote: 'Mauseingabe verwendet den festen Ersatzdruck 0,5.',
@@ -787,6 +788,7 @@ const en: typeof de = {
     presetApplyHint: 'Save the colors and widths and make them available in the writing toolbar.',
     presetDuplicates: 'Please choose different colors and stroke widths.',
     devicePen: 'Pen',
+    pointerNotPrimary: 'not primary',
     deviceMouse: 'Mouse',
     penNote: 'Check pressure variation and writing feel by hand.',
     mouseNote: 'Mouse input uses the fixed substitute pressure 0.5.',

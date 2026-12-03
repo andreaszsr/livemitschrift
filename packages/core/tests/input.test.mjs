@@ -89,12 +89,20 @@ test("window blur finalizes the active stroke", () => {
   assert.equal(operations.at(-1)[0], "end");
 });
 
-test("touch, secondary pointers, and right clicks do not draw", () => {
+test("touch, concurrent pointers, and right clicks do not draw", () => {
   const { operations, dispatch } = setup();
   dispatch("pointerdown", { pointerType: "touch" });
-  dispatch("pointerdown", { isPrimary: false });
   dispatch("pointerdown", { button: 2 });
   assert.equal(operations.length, 0);
+  dispatch("pointerdown");
+  dispatch("pointerdown", { pointerId: 2, isPrimary: false });
+  assert.deepEqual(operations.map(operation => operation[0]), ["start"]);
+});
+
+test("a pen reported as non-primary after a lost release still draws", () => {
+  const { operations, dispatch } = setup();
+  dispatch("pointerdown", { pointerId: 7, isPrimary: false });
+  assert.deepEqual(operations.map(operation => operation[0]), ["start"]);
 });
 
 test("diagnostics expose raw mouse pressure while geometry uses the fallback pressure", () => {

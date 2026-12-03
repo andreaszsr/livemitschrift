@@ -17,6 +17,8 @@ export interface InputObservation {
   sentAt?: number;
   queueDelayMs?: number;
   mouseCoalescingEnabled?: boolean;
+  pointerId?: number;
+  primary?: boolean;
 }
 
 export interface InputHandlers {
@@ -41,6 +43,8 @@ export function pointerObservation(event: PointerEvent, sampleCount: number, inC
     coalesced: typeof event.getCoalescedEvents === "function",
     inContact,
     eraser: penEraser(event),
+    pointerId: event.pointerId,
+    primary: event.isPrimary,
   };
 }
 
@@ -131,8 +135,10 @@ export class PenInput {
     // Never let such a stale stroke block all further input.
     if (this.pointerId !== null
       && (event.pointerId === this.pointerId || !this.canvas.hasPointerCapture(this.pointerId))) this.end();
-    if (!this.handlers.enabled() || this.pointerId !== null || !event.isPrimary
-      || event.pointerType === "touch") return;
+    // Only one stroke exists at a time, so isPrimary is not required: WebView2
+    // can lose a pen's release (for example on a closing menu) and then reports
+    // every later contact of that pen as non-primary.
+    if (!this.handlers.enabled() || this.pointerId !== null || event.pointerType === "touch") return;
     const eraser = this.wantsEraser(event);
     // Pen contact with a held barrel button or the eraser end reports button
     // 2 or 5 instead of 0. A hovering pen (pressure 0) never starts a stroke.
