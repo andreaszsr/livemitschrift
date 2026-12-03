@@ -10,7 +10,7 @@ class TestCanvas extends EventTarget {
   releasePointerCapture(id) { this.captured.delete(id); }
 }
 
-function setup(observe) {
+function setup(observe, temporaryTool) {
   globalThis.window = new EventTarget();
   globalThis.document = new EventTarget();
   const canvas = new TestCanvas();
@@ -21,6 +21,7 @@ function setup(observe) {
     points: points => operations.push(["points", points]),
     end: () => operations.push(["end"]),
     observe,
+    ...(temporaryTool ? { temporaryTool: tool => { operations.push(["tool", tool]); } } : {}),
   });
   function dispatch(type, properties = {}) {
     const event = Object.assign(new Event(type), {
@@ -126,4 +127,71 @@ test("an empty coalesced batch falls back to the original event", () => {
   assert.equal(operations[1][1][0].x, 200);
   assert.equal(observations[1].coalesced, true);
   assert.equal(observations[1].sampleCount, 1);
+});
+
+test("a repeated down of the active pointer ends the stale stroke and starts anew", () => {
+  const { operations, dispatch } = setup();
+  dispatch("pointerdown");
+  // The release went to a context menu and never reached the canvas.
+  dispatch("pointerdown", { clientX: 160 });
+  assert.deepEqual(operations.map(operation => operation[0]), ["start", "end", "start"]);
+});
+
+test("a stroke without pointer capture does not block another pointer", () => {
+  const { operations, dispatch, canvas } = setup();
+  dispatch("pointerdown");
+  canvas.captured.clear();
+  dispatch("pointerdown", { pointerId: 2, pointerType: "mouse", pressure: 0.5 });
+  assert.deepEqual(operations.map(operation => operation[0]), ["start", "end", "start"]);
+});
+
+test("the context menu is suppressed on the writing surface", () => {
+  const { canvas } = setup();
+  const event = new Event("contextmenu", { cancelable: true });
+  canvas.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, true);
+});
+
+for (const [name, properties] of [
+  ["barrel button", { button: 2, buttons: 3 }],
+  ["eraser end", { button: 5, buttons: 32 }],
+]) {
+  test(`pen contact with the ${name} erases temporarily`, () => {
+    const { operations, dispatch } = setup(undefined, true);
+    dispatch("pointerdown", properties);
+    dispatch("pointermove", { ...properties, button: -1, clientX: 110 });
+    dispatch("pointerup", { ...properties, buttons: 0 });
+    assert.deepEqual(operations.map(operation => operation[0] === "tool" ? operation[1] : operation[0]),
+      ["eraser", "start", "points", "points", "end"]);
+    dispatch("pointermove", { button: -1, buttons: 0, pressure: 0 });
+    assert.deepEqual(operations.at(-1), ["tool", null]);
+  });
+}
+
+test("pressing the barrel button mid-stroke switches tools in a new stroke", () => {
+  const { operations, dispatch } = setup(undefined, true);
+  dispatch("pointerdown");
+  dispatch("pointermove", { button: -1, buttons: 3, clientX: 110 });
+  dispatch("pointermove", { button: -1, buttons: 3, clientX: 160 });
+  assert.deepEqual(operations.map(operation => operation[0] === "tool" ? operation[1] : operation[0]),
+    ["start", "end", "eraser", "start", "points"]);
+});
+
+test("without a temporary tool the barrel button neither draws nor erases", () => {
+  const { operations, dispatch } = setup();
+  dispatch("pointerdown", { button: 2, buttons: 2 });
+  assert.deepEqual(operations, []);
+});
+
+test("a hovering pen with the barrel button never starts a stroke", () => {
+  const { operations, dispatch } = setup(undefined, true);
+  dispatch("pointerdown", { button: 2, buttons: 2, pressure: 0 });
+  assert.deepEqual(operations, []);
+});
+
+test("a mouse right click is not an eraser", () => {
+  const { operations, dispatch } = setup(undefined, true);
+  dispatch("pointerdown", { pointerType: "mouse", button: 2, buttons: 2, pressure: 0.5 });
+  dispatch("pointermove", { pointerType: "mouse", button: -1, buttons: 2 });
+  assert.deepEqual(operations, []);
 });

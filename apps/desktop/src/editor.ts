@@ -1,4 +1,4 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, ViewportInkRenderer } from '@livemitschrift/core';
+import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
 import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
@@ -236,6 +236,7 @@ class Editor {
         const mapping = (x: number, y: number, pressure: number) => this.renderer.toPoint(x, y, pressure);
         this.input = nativeInputAvailable() ? new NativePenInput(this.canvas, this.viewport, this.pageSize, handlers, mapping) : new PenInput(this.canvas, this.pageSize, handlers, mapping);
         this.diagnostics = new InputDiagnostics(this.metrics, () => this.input.finish(), this.persistent && nativeInputAvailable(), enabled => this.preference('input-high-rate', String(enabled)), report);
+        if (!nativeInputAvailable()) this.observeDialogPointer(element<HTMLDialogElement>('diagnostics-dialog'));
         this.bind();
         this.updateToolbar();
         this.status();
@@ -1906,6 +1907,16 @@ class Editor {
         element<HTMLInputElement>('share-key').disabled = this.sharing;
         element<HTMLInputElement>('share-remember').disabled = this.sharing;
         element<HTMLButtonElement>('share-load-key').disabled = this.sharing;
+    }
+    /** The modal pen check makes the page inert; without AppKit it must read Pointer Events itself. */
+    private observeDialogPointer(dialog: HTMLDialogElement): void {
+        for (const type of ['pointerdown', 'pointermove', 'pointerup'] as const)
+            dialog.addEventListener(type, event => {
+                if (event.pointerType === 'touch') return;
+                const samples = type === 'pointermove' && typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents().length : 1;
+                this.observe(pointerObservation(event, samples || 1, type === 'pointerdown' || (type === 'pointermove' && event.buttons !== 0)));
+            });
+        dialog.addEventListener('contextmenu', event => event.preventDefault());
     }
     private observe(observation: InputObservation): void {
         this.metrics.observe(observation);

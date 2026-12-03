@@ -29,9 +29,35 @@ export interface InputHandlers {
   temporaryTool?(tool: 'eraser' | null): void;
 }
 
+/** Diagnostic snapshot of a Pointer Event, shared with the desktop pen check. */
+export function pointerObservation(event: PointerEvent, sampleCount: number, inContact: boolean): InputObservation {
+  return {
+    pointerType: event.pointerType,
+    pressure: event.pressure,
+    button: event.button,
+    buttons: event.buttons,
+    phase: event.type,
+    sampleCount,
+    coalesced: typeof event.getCoalescedEvents === "function",
+    inContact,
+    eraser: penEraser(event),
+  };
+}
+
+// Pointer Events report a pen's eraser end as button 5 / buttons bit 32 and the
+// (lower) barrel button as buttons bit 2.
+function penEraser(event: PointerEvent): boolean {
+  return event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
+}
+
+function penBarrel(event: PointerEvent): boolean {
+  return event.pointerType === "pen" && (event.buttons & 2) !== 0;
+}
+
 export class PenInput {
   private pointerId: number | null = null;
   private lastPoint: Point | null = null;
+  private temporaryEraser = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -44,7 +70,7 @@ export class PenInput {
     canvas.addEventListener("pointerup", (event) => {
       // Pen-up commonly reports zero pressure; keep the last contact pressure.
       this.move(event, true);
-      if (event.pointerId === this.pointerId) this.finish();
+      if (event.pointerId === this.pointerId) this.end();
     });
     for (const name of ["pointercancel", "lostpointercapture"] as const) {
       canvas.addEventListener(name, (event) => {
@@ -52,6 +78,12 @@ export class PenInput {
         if (event.pointerId === this.pointerId) this.finish();
       });
     }
+    canvas.addEventListener("pointerleave", (event) => {
+      if (event.pointerId !== this.pointerId) this.setTemporaryEraser(false);
+    });
+    // The barrel button and Windows' press-and-hold gesture open the WebView's
+    // context menu, which would also swallow the pointer's release.
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     window.addEventListener("blur", () => this.finish());
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this.finish();
@@ -59,12 +91,28 @@ export class PenInput {
   }
 
   finish(): void {
+    this.end();
+    this.setTemporaryEraser(false);
+  }
+
+  private end(): void {
     if (this.pointerId === null) return;
     const pointerId = this.pointerId;
     this.pointerId = null;
     this.lastPoint = null;
     if (this.canvas.hasPointerCapture(pointerId)) this.canvas.releasePointerCapture(pointerId);
     this.handlers.end();
+  }
+
+  /** Barrel button or eraser end select the eraser while held, as on macOS. */
+  private wantsEraser(event: PointerEvent): boolean {
+    return !!this.handlers.temporaryTool && (penBarrel(event) || penEraser(event));
+  }
+
+  private setTemporaryEraser(pressed: boolean): void {
+    if (this.temporaryEraser === pressed) return;
+    this.temporaryEraser = pressed;
+    this.handlers.temporaryTool?.(pressed ? "eraser" : null);
   }
 
   private point(event: PointerEvent, releasing = false): Point {
@@ -78,9 +126,20 @@ export class PenInput {
 
   private start(event: PointerEvent): void {
     this.observe(event, 1);
+    // A second down of the same pointer, or a stroke whose capture is gone,
+    // means its release never arrived (for example a context menu took it).
+    // Never let such a stale stroke block all further input.
+    if (this.pointerId !== null
+      && (event.pointerId === this.pointerId || !this.canvas.hasPointerCapture(this.pointerId))) this.end();
     if (!this.handlers.enabled() || this.pointerId !== null || !event.isPrimary
-      || event.button !== 0 || event.pointerType === "touch") return;
+      || event.pointerType === "touch") return;
+    const eraser = this.wantsEraser(event);
+    // Pen contact with a held barrel button or the eraser end reports button
+    // 2 or 5 instead of 0. A hovering pen (pressure 0) never starts a stroke.
+    const contact = event.button === 0 || (eraser && event.pressure > 0 && (event.button === 2 || event.button === 5));
+    if (!contact) return;
     event.preventDefault();
+    if (event.pointerType === "pen") this.setTemporaryEraser(eraser);
     this.pointerId = event.pointerId;
     this.lastPoint = this.point(event);
     this.canvas.setPointerCapture(event.pointerId);
@@ -91,7 +150,20 @@ export class PenInput {
     const coalesced = !releasing && typeof event.getCoalescedEvents === "function";
     const samples = coalesced ? event.getCoalescedEvents() : [];
     this.observe(event, samples.length || 1);
-    if (event.pointerId !== this.pointerId) return;
+    if (event.pointerId !== this.pointerId) {
+      // Show the temporary eraser while a pen hovers with the button held.
+      if (this.pointerId === null && event.pointerType === "pen" && !releasing) this.setTemporaryEraser(this.wantsEraser(event));
+      return;
+    }
+    if (event.pointerType === "pen" && !releasing && this.wantsEraser(event) !== this.temporaryEraser) {
+      // Finish in the previous tool before switching. Never connect pen
+      // geometry to an eraser gesture; continue with a new stroke.
+      this.handlers.end();
+      this.setTemporaryEraser(!this.temporaryEraser);
+      this.lastPoint = this.point(event);
+      this.handlers.start(this.lastPoint);
+      return;
+    }
     // The captured pointer ends on up/cancel/capture loss. The buttons bitmask
     // alone is not a reliable cancellation signal for generated input events.
     const points: Point[] = [];
@@ -106,17 +178,7 @@ export class PenInput {
   }
 
   private observe(event: PointerEvent, sampleCount: number): void {
-    this.handlers.observe?.({
-      pointerType: event.pointerType,
-      pressure: event.pressure,
-      button: event.button,
-      buttons: event.buttons,
-      phase: event.type,
-      sampleCount,
-      coalesced: typeof event.getCoalescedEvents === "function",
-      inContact: event.type === "pointerdown"
-        || (event.type === "pointermove" && this.pointerId === event.pointerId),
-      eraser: event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0),
-    });
+    this.handlers.observe?.(pointerObservation(event, sampleCount, event.type === "pointerdown"
+      || (event.type === "pointermove" && this.pointerId === event.pointerId)));
   }
 }
