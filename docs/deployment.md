@@ -39,7 +39,7 @@ to overwrite existing deployment files or a publisher key. Edit `.env`:
 ```dotenv
 DOMAIN=notes.example.org
 ACME_EMAIL=operator@example.org
-LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.4.0
+LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.5.0
 ```
 
 Use the actual published version or its immutable `@sha256:...` digest, or a
@@ -86,10 +86,10 @@ On the server (or any machine with the same CPU architecture), from a checkout o
 the release you want to run:
 
 ```sh
-docker build -t livemitschrift:0.4.0 .
+docker build -t livemitschrift:0.5.0 .
 ```
 
-Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.4.0` in `.env` and skip
+Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.5.0` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
@@ -263,6 +263,12 @@ Uploads now count towards a storage quota of 1 GiB per lecturer
 (`LIVEMITSCHRIFT_MAX_BYTES_PER_USER`, administrators exempt); `python -m
 app.users list` shows each account's usage. The protocol is unchanged: desktop
 apps 0.3 keep working, and the 0.4 app names the quota when an upload is refused.
+
+Release 0.5 adds English to the viewer and the desktop app and changes no data,
+protocol or `deploy/compose.yaml`. Desktop apps 0.4 keep working, and a rollback
+to 0.4 needs no restore. The output of `python -m app.users` is now English;
+adjust scripts that parse it. New: the VM deployment behind an existing TLS
+proxy in `deploy/vm` (see [above](#behind-an-existing-tls-proxy)).
 
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
