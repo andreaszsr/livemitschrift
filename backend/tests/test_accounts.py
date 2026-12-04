@@ -265,3 +265,54 @@ def test_admin_cli_manages_users_keys_and_ownership(tmp_path, capsys):
     assert 'admin' in run('notebooks')
     assert 'now belongs to mustermann' in run('transfer', IDENTITY[:12], 'mustermann')
     assert 'mustermann' in run('notebooks')
+
+
+def test_admin_cli_lists_users_as_json(tmp_path, capsys):
+    """The JSON form is the contract for automation; the text form is allowed to change."""
+    import json
+
+    run = lambda *args: users_cli(list(args), directory=tmp_path) or capsys.readouterr().out
+    run('add', 'Mustermann', '--name', 'Erika Mustermann')
+    run('disable', 'mustermann')
+    payload = json.loads(run('list', '--json'))
+    assert payload['users'] == [
+        {'username': 'mustermann', 'name': 'Erika Mustermann', 'role': 'lecturer', 'disabled': True,
+         'keys': 0, 'notebooks': 0, 'bytes': 0},
+    ]
+
+
+def test_admin_cli_issue_creates_account_and_key_in_one_step(tmp_path, capsys):
+    import json
+
+    run = lambda *args: users_cli(list(args), directory=tmp_path) or capsys.readouterr().out
+    answer = json.loads(run('issue', 'Prof.Neu', '--name', 'Prof Neu', '--label', 'Notebook', '--json'))
+    assert answer['username'] == 'prof.neu'
+    accounts = Accounts(PageStore(tmp_path))
+    assert accounts.resolve(answer['key']).username == 'prof.neu'
+    assert [key['label'] for key in accounts.tokens('prof.neu')] == ['Notebook']
+    # A second call reuses the account instead of failing on it.
+    again = json.loads(run('issue', 'prof.neu', '--json'))
+    assert again['key'] != answer['key']
+    assert accounts.resolve(again['key']).username == 'prof.neu'
+
+
+def test_admin_cli_issue_refuses_a_disabled_account(tmp_path, capsys):
+    """A key must never undo a lock, and it must not be issued in a gap between two calls."""
+    run = lambda *args: users_cli(list(args), directory=tmp_path) or capsys.readouterr().out
+    run('issue', 'prof.weg', '--json')
+    run('disable', 'prof.weg')
+    with pytest.raises(SystemExit, match='disabled'):
+        run('issue', 'prof.weg', '--json')
+    accounts = Accounts(PageStore(tmp_path))
+    assert len(accounts.tokens('prof.weg')) == 1  # the key from before, no new one
+    assert [user for user in accounts.users() if user['username'] == 'prof.weg'][0]['disabled'] is True  # never enabled as a side effect
+
+
+def test_key_create_can_require_an_enabled_account(tmp_path):
+    accounts = Accounts(PageStore(tmp_path))
+    accounts.add_user('prof.alt', 'Prof Alt')
+    accounts.set_disabled('prof.alt', True)
+    with pytest.raises(ValueError, match='disabled'):
+        accounts.create_token('prof.alt', require_enabled=True)
+    assert accounts.tokens('prof.alt') == []
+    assert accounts.create_token('prof.alt')  # the operator path is unchanged
