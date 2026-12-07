@@ -9,8 +9,8 @@ license = "AGPL-3.0-only"
 description = "LiveMitschrift synchronization server and read-only notebook viewer backend"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi==0.165.0",
-    "uvicorn==0.54.0",
+    "fastapi==0.165.1",
+    "uvicorn==0.55.0",
     "websockets==17.4",
     "python-dotenv==1.2.4",
     "pypdf==7.2.0",
