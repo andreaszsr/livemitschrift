@@ -39,7 +39,7 @@ to overwrite existing deployment files or a publisher key. Edit `.env`:
 ```dotenv
 DOMAIN=notes.example.org
 ACME_EMAIL=operator@example.org
-LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.5.0
+LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.6.0
 ```
 
 Use the actual published version or its immutable `@sha256:...` digest, or a
@@ -86,10 +86,10 @@ On the server (or any machine with the same CPU architecture), from a checkout o
 the release you want to run:
 
 ```sh
-docker build -t livemitschrift:0.5.0 .
+docker build -t livemitschrift:0.6.0 .
 ```
 
-Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.5.0` in `.env` and skip
+Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.6.0` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
@@ -280,6 +280,12 @@ protocol or `deploy/compose.yaml`. Desktop apps 0.4 keep working, and a rollback
 to 0.4 needs no restore. The output of `python -m app.users` is now English;
 adjust scripts that parse it. New: the VM deployment behind an existing TLS
 proxy in `deploy/vm` (see [above](#behind-an-existing-tls-proxy)).
+
+Release 0.6 changes no data, protocol or `deploy/compose.yaml`. Desktop apps 0.5
+keep working, and a rollback to 0.5 needs no restore. `python -m app.users`
+gains `list --json` and `issue` as the stable interface for automation (see
+[lecturer accounts](#lecturer-accounts)); scripts should use them instead of the
+text output.
 
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
