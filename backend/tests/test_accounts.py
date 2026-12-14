@@ -316,3 +316,26 @@ def test_key_create_can_require_an_enabled_account(tmp_path):
         accounts.create_token('prof.alt', require_enabled=True)
     assert accounts.tokens('prof.alt') == []
     assert accounts.create_token('prof.alt')  # the operator path is unchanged
+
+
+@pytest.mark.parametrize('issue', [lambda accounts: accounts.create_token('prof.alt', require_enabled=True),
+                                   lambda accounts: accounts.issue('prof.alt')])
+def test_disabled_check_runs_inside_the_write_transaction(tmp_path, issue):
+    """A lock must not land between the check and the new key: the check needs the write lock."""
+    store = PageStore(tmp_path)
+    accounts = Accounts(store)
+    accounts.add_user('prof.alt')
+    statements: list[str] = []
+    original = store.connect
+
+    @contextmanager
+    def traced():
+        with original() as db:
+            db.set_trace_callback(statements.append)
+            yield db
+
+    store.connect = traced
+    issue(accounts)
+    begin = statements.index('BEGIN IMMEDIATE')
+    check = next(i for i, sql in enumerate(statements) if sql.startswith('SELECT id,disabled'))
+    assert begin < check

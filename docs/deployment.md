@@ -124,6 +124,17 @@ others cannot publish into it. Each account may own
 `LIVEMITSCHRIFT_MAX_NOTEBOOKS_PER_USER` notebooks (default 20) and store
 `LIVEMITSCHRIFT_MAX_BYTES_PER_USER` bytes of PDFs and images (default 1 GiB),
 counted from the first upload; administrators are exempt. `list` shows the usage.
+
+For automation, such as a single sign-on service that hands out keys, two forms
+are the stable interface; the text output may change between releases:
+
+- `list --json` prints `{"users": [{"username", "name", "role", "disabled",
+  "keys", "notebooks", "bytes"}, …]}`.
+- `issue <user> [--name …] [--label …] [--json]` creates the account if needed
+  and its key in one transaction and prints `{"username", "key"}`. It refuses a
+  disabled account and never enables one.
+
+Changes to these forms are named in the release notes.
 The database schema is upgraded in place (version 2) on first start; take a
 backup before updating.
 

@@ -107,6 +107,8 @@ class Accounts:
         """
         key = secrets.token_hex(32)
         with self.store.connect() as db:
+            # sqlite3 would only open the transaction at the INSERT; the check must be inside it.
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT id,disabled FROM users WHERE username=?", (normalize_username(name),)).fetchone()
             if not row:
                 raise ValueError(f"Unknown user {name}.")
@@ -129,6 +131,7 @@ class Accounts:
             raise ValueError("The name \"admin\" is reserved for the built-in account.")
         key = secrets.token_hex(32)
         with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR IGNORE INTO users(username,display_name,role,created) VALUES(?,?,?,?)",
                        (username, (display_name or username)[:200], "lecturer", int(time.time())))
             row = db.execute("SELECT id,disabled FROM users WHERE username=?", (username,)).fetchone()
