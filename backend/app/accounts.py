@@ -98,12 +98,49 @@ class Accounts:
         with self.store.connect() as db:
             db.execute("UPDATE users SET disabled=? WHERE id=?", (int(disabled), user))
 
-    def create_token(self, name: str, label: str = "Mac") -> str:
-        """Returns the new key once; only its hash is stored."""
-        user = self.user_id(name)
+    def create_token(self, name: str, label: str = "Mac", *, require_enabled: bool = False) -> str:
+        """Returns the new key once; only its hash is stored.
+
+        With `require_enabled`, the disabled check and the insert share one
+        transaction: an automation that must not hand a key to a disabled
+        account cannot be fooled by a lock that lands between two calls.
+        """
         key = secrets.token_hex(32)
         with self.store.connect() as db:
+            # sqlite3 would only open the transaction at the INSERT; the check must be inside it.
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT id,disabled FROM users WHERE username=?", (normalize_username(name),)).fetchone()
+            if not row:
+                raise ValueError(f"Unknown user {name}.")
+            user, disabled = row[0], bool(row[1])
+            if require_enabled and disabled:
+                raise ValueError(f"User {normalize_username(name)} is disabled.")
             db.execute("INSERT INTO tokens(hash,user_id,label,created) VALUES(?,?,?,?)", (key_hash(key), user, label[:100] or "Mac", int(time.time())))
+        return key
+
+    def issue(self, name: str, display_name: str | None = None, label: str = "Mac") -> str:
+        """Creates the account if needed and its key in one transaction.
+
+        An automation that registers a person cannot be caught between the two
+        steps: a lock that lands in that gap would otherwise be undone by the
+        key, and a key without an owner would otherwise be possible too. A
+        disabled account is refused, and it is never enabled here.
+        """
+        username = normalize_username(name)
+        if username == BUILTIN_ADMIN:
+            raise ValueError("The name \"admin\" is reserved for the built-in account.")
+        key = secrets.token_hex(32)
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO users(username,display_name,role,created) VALUES(?,?,?,?)",
+                       (username, (display_name or username)[:200], "lecturer", int(time.time())))
+            row = db.execute("SELECT id,disabled FROM users WHERE username=?", (username,)).fetchone()
+            if row is None:  # pragma: no cover - the insert above guarantees a row
+                raise ValueError(f"Unknown user {username}.")
+            if bool(row[1]):
+                raise ValueError(f"User {username} is disabled.")
+            db.execute("INSERT INTO tokens(hash,user_id,label,created) VALUES(?,?,?,?)",
+                       (key_hash(key), row[0], label[:100] or "Mac", int(time.time())))
         return key
 
     def revoke_token(self, name: str, token_id: int) -> None:
