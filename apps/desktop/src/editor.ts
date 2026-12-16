@@ -826,7 +826,7 @@ class Editor {
                 if (this.modifiedTargets.has(target.notebookId)) continue;
                 try {
                     this.sharingServers.set(target.notebookId,target.server);
-                    const key=this.serverKeys.get(publisherServer(target.server).origin) ?? await loadPublisherKey(target.server);
+                    const key=this.serverKeys.get(publisherServer(target.server).origin) ?? (await loadPublisherKey(target.server)).key;
                     if (key) this.storedKeys.set(publisherServer(target.server).origin,key);
                     if (this.closing) return;
                     if (this.modifiedTargets.has(target.notebookId)) continue;
@@ -1730,8 +1730,7 @@ class Editor {
                 if (wasCurrent) await this.requireSaved();
                 if (server && answer.option) {
                     // Withdraw first: afterwards the private secret is gone locally.
-                    const key = this.serverKeys.get(publisherServer(server).origin) ?? await loadPublisherKey(server, true);
-                    if (key) this.storedKeys.set(publisherServer(server).origin, key);
+                    const key = this.serverKeys.get(publisherServer(server).origin) ?? await this.loadStoredKey(server, true);
                     if (!key) throw new Error(t().withdrawNeedsKey);
                     await withdrawFromServer(server, key, wasCurrent ? this.loaded.secret : (await loadNotebook(id)).secret);
                 }
@@ -1878,14 +1877,21 @@ class Editor {
         element<HTMLDialogElement>('sharing-dialog').showModal();
         void this.fillPublisherKey();
     }
+    /** Remember what the keychain holds, so that sharing saves a lost entry again. */
+    private async loadStoredKey(server: string, interactive: boolean): Promise<string|null> {
+        const {key, stored} = await loadPublisherKey(server, interactive);
+        if (key) this.storedKeys.set(publisherServer(server).origin, stored ? key : null);
+        if (!stored) report(t().keychainEntryLost);
+        return key;
+    }
     private async fillPublisherKey(interactive=false): Promise<void> {
         const server=element<HTMLInputElement>('share-server').value, field=element<HTMLInputElement>('share-key');
         field.value='';
         try {
             const origin=publisherServer(server).origin, known=this.serverKeys.get(origin);
             // A key already known in this session needs no further Keychain access.
-            const key=known ?? await loadPublisherKey(server,interactive);
-            if (!known && key) {this.storedKeys.set(origin,key); this.serverKeys.set(origin,key);}
+            const key=known ?? await this.loadStoredKey(server,interactive);
+            if (!known && key) this.serverKeys.set(origin,key);
             // Only an explicit (interactive) lookup proves that nothing is stored.
             if (!known && !key && interactive) this.storedKeys.set(origin,null);
             if (element<HTMLInputElement>('share-server').value===server && !field.value) field.value=key ?? '';

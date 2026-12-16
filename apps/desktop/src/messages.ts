@@ -340,6 +340,7 @@ const de = {
     openPage: (number: number) => `Seite ${number} öffnen.`,
     // Sharing
     allTopics: (notebook: string) => `${notebook} · Alle Themen`,
+    keychainEntryLost: 'Der Schlüssel ist geladen, konnte aber nicht wieder im Schlüsselbund gespeichert werden. Beim nächsten Start des Teilens wird es erneut versucht.',
     linkCopied: 'Link kopiert.',
     linkSelected: `Link markiert – mit ${deKey('C')} kopieren.`,
     shareLive: 'Live · Serverstand bestätigt',
@@ -746,6 +747,7 @@ const en: typeof de = {
     page: number => `Page ${number}`,
     openPage: number => `Open page ${number}.`,
     allTopics: notebook => `${notebook} · All topics`,
+    keychainEntryLost: 'The key is loaded but could not be saved in the keychain again. The app retries the next time you start sharing.',
     linkCopied: 'Link copied.',
     linkSelected: `Link selected – copy it with ${enKey('C')}.`,
     shareLive: 'Live · Server copy confirmed',
