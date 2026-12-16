@@ -80,9 +80,14 @@ system does not support collaborative editing.
     reported positions.
 - **Rendering.** Strokes are smoothed when drawn; the stored points stay unchanged.
   - Page grid: a CSS background layer below the PDF and ink canvases, sized in
-    container query units of the paper, so it zooms without redrawing. Grid
-    settings (notebook default, topic and page overrides) are local
-    preferences: never synchronized, published, backed up or exported.
+    container query units of the paper, so it zooms without redrawing
+    (`GridLayer` in `packages/ui`, shared by editor and reader view). The grid is
+    part of the notebook: an optional `grid` on notebook, topic and page, the
+    innermost one wins. It is stored in `grid` columns (schema version 3),
+    synchronized with structure changes and backed up. On the first start, 0.7
+    moves the private grid preferences of earlier releases into these columns.
+    Readers can hide the grid; this is a browser preference. The reader's PDF
+    export draws it while shown, the desktop export never does.
 - **Storage.** SQLite holds notebooks, topics and pages, including pages that
   grow downward as the lecturer writes.
   - Folders: one level, listed before the topics without a folder. They live in a

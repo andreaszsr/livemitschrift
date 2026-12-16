@@ -1,5 +1,5 @@
 //! Portable, versioned ZIP backups. Import always creates a separate notebook.
-use super::notebooks::{identity, new_id, random_hex, title, validate_image, validate_notebook_background, validate_text, MAX_FOLDERS, MAX_PAGE_IMAGES, MAX_PAGE_TEXTS};
+use super::notebooks::{identity, new_id, random_hex, title, validate_grid, validate_image, validate_notebook_background, validate_text, MAX_FOLDERS, MAX_PAGE_IMAGES, MAX_PAGE_TEXTS};
 use super::*;
 use std::{
     collections::HashSet,
@@ -51,6 +51,9 @@ fn validate(notebook: &Notebook) -> StorageResult<Assets> {
         if !identity(&folder.id) || !folders.insert(&folder.id) {
             return Err("Invalid backup folder identity.".into());
         }
+    }
+    for grid in notebook.grid.iter().chain(notebook.topics.iter().flat_map(|topic| topic.grid.iter().chain(topic.pages.iter().flat_map(|page| &page.grid)))) {
+        validate_grid(grid)?;
     }
     for topic in &notebook.topics {
         title(&topic.title)?;
@@ -260,7 +263,8 @@ impl Database {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("INSERT INTO documents(id,title,secret,position) SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM documents",params![notebook.id,notebook.title,random_hex(32)?])?;
+        let grid = |grid: &Option<Grid>| grid.as_ref().map(serde_json::to_string).transpose();
+        tx.execute("INSERT INTO documents(id,title,secret,position,grid) SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0),?4 FROM documents",params![notebook.id,notebook.title,random_hex(32)?,grid(&notebook.grid)?])?;
         let mut folder_ids = std::collections::HashMap::new();
         for (position, folder) in notebook.folders.iter().enumerate() {
             let id = new_id("folder")?;
@@ -271,12 +275,12 @@ impl Database {
             topic.id = new_id("topic")?;
             topic.folder = topic.folder.as_ref().map(|folder| folder_ids[folder].clone());
             tx.execute(
-                "INSERT INTO topics(id,document_id,title,position,folder_id) VALUES(?1,?2,?3,?4,?5)",
-                params![topic.id, notebook.id, topic.title, position as i64, topic.folder],
+                "INSERT INTO topics(id,document_id,title,position,folder_id,grid) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![topic.id, notebook.id, topic.title, position as i64, topic.folder, grid(&topic.grid)?],
             )?;
             for (position, page) in topic.pages.iter_mut().enumerate() {
                 page.id = new_id("page")?;
-                tx.execute("INSERT INTO pages(id,document_id,width,height,background,topic_id,title,position,next_order) VALUES(?1,?2,1200,?3,?4,?5,?6,?7,?8)",params![page.id,notebook.id,page.height,page.background.as_ref().map(serde_json::to_string).transpose()?,topic.id,page.title,position as i64,page.next_order])?;
+                tx.execute("INSERT INTO pages(id,document_id,width,height,background,topic_id,title,position,next_order,grid) VALUES(?1,?2,1200,?3,?4,?5,?6,?7,?8,?9)",params![page.id,notebook.id,page.height,page.background.as_ref().map(serde_json::to_string).transpose()?,topic.id,page.title,position as i64,page.next_order,grid(&page.grid)?])?;
                 for stroke in &mut page.strokes {
                     stroke.id = new_id("stroke")?;
                     tx.execute(

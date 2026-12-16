@@ -99,7 +99,7 @@ label.export-choice { display: flex; align-items: center; gap: 8px; margin: 6px 
 label.export-choice input[type=radio] { width: auto; margin: 0; }
 label.export-choice input[name=export-range] { flex: 1; margin: 0; }
 .export-message:empty { display: none; }
-/* Lecturer-only page grid: the paper is its size container, 100cqw = page width (1200 document units). */
+/* Page grid: the paper is its size container, 100cqw = page width (1200 document units). */
 .paper{container-type:inline-size}.page-grid{position:absolute;inset:0;pointer-events:none}.page-grid[hidden]{display:none}
 .grid-fields{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:6px}.grid-fields legend{padding:0 4px;font-size:12px;color:var(--muted)}.grid-fields select{flex:1;min-width:120px}
 /* Desktop page images: below the ink canvas; selection frame and handles above it. */

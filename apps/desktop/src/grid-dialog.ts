@@ -1,5 +1,5 @@
-import { GRID_SPACINGS, GRID_STYLES } from './page-grid.js';
-import type { Grid, GridSpacing, GridStyle } from './page-grid.js';
+import { GRID_SPACINGS, GRID_STYLES } from '@livemitschrift/core';
+import type { Grid, GridSpacing, GridStyle } from '@livemitschrift/core';
 import { text as t } from './messages.js';
 
 function styleLabel(style: GridStyle | 'none'): string {

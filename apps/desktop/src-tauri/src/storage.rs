@@ -10,7 +10,7 @@ use std::{
 
 pub type StorageResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 /// 1: release 0.1/0.2; 2: adds `images` and `texts` (release 0.3);
-/// 3: adds `folders` and the folder of a topic (release 0.7).
+/// 3: adds `folders`, the folder of a topic and the grids (release 0.7).
 const SCHEMA_VERSION: i64 = 3;
 pub const DOCUMENT_ID: &str = "local-document";
 pub const PAGE_ID: &str = "local-page";
@@ -104,19 +104,22 @@ impl Database {
             transaction.execute("INSERT INTO documents(id,title,secret,sync_head) VALUES(?1,'Meine Notizen',?2,?3)",params![DOCUMENT_ID,notebooks::random_hex(32)?,notebooks::random_hex(32)?])?;
             transaction.execute("INSERT INTO topics(id,document_id,title,position) VALUES('local-topic',?1,'Mitschrift',0)",[DOCUMENT_ID])?;
             transaction.execute("INSERT INTO pages(id,document_id,width,height,topic_id) VALUES(?1,?2,1200,1600,'local-topic')",params![PAGE_ID,DOCUMENT_ID])?;
-        } else if version == 1 || version == 2 {
+        } else if (1..=SCHEMA_VERSION).contains(&version) {
             // Additive steps: existing notebooks, outbox and acknowledgements stay untouched.
             transaction.execute_batch("CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY,page_id TEXT NOT NULL REFERENCES pages(id),position INTEGER NOT NULL CHECK(position>=0),data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS image_page ON images(page_id);
                 CREATE TABLE IF NOT EXISTS texts(id TEXT PRIMARY KEY,page_id TEXT NOT NULL REFERENCES pages(id),position INTEGER NOT NULL CHECK(position>=0),data TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS text_page ON texts(page_id);
                 CREATE TABLE IF NOT EXISTS folders(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id),title TEXT NOT NULL,position INTEGER NOT NULL);")?;
-            let columns = transaction.prepare("SELECT name FROM pragma_table_info('topics')")?
-                .query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-            if !columns.iter().any(|name| name == "folder_id") {
-                transaction.execute_batch("ALTER TABLE topics ADD COLUMN folder_id TEXT REFERENCES folders(id)")?;
+            for (table, column, kind) in [("topics", "folder_id", "TEXT REFERENCES folders(id)"), ("documents", "grid", "TEXT"), ("topics", "grid", "TEXT"), ("pages", "grid", "TEXT")] {
+                let columns = transaction.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))?
+                    .query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+                if !columns.iter().any(|name| name == column) {
+                    transaction.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+                }
             }
-        } else if version != SCHEMA_VERSION {
+            notebooks::adopt_grid_preferences(&transaction)?;
+        } else {
             return Err(format!("Unsupported database version {version}; this release supports up to {SCHEMA_VERSION}. Please update LiveMitschrift.").into());
         }
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;

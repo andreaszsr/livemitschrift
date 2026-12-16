@@ -399,7 +399,7 @@ fn a_release_one_database_migrates_to_images_without_touching_notes_or_outbox() 
         // Build a schema-1 database as release 0.2 left it: no images table.
         let connection = rusqlite::Connection::open(directory.database()).unwrap();
         let schema = include_str!("schema.sql").lines().filter(|line| !line.contains("images") && !line.contains("texts") && !line.contains("TABLE folders")).collect::<Vec<_>>().join("\n")
-            .replace("folder_id TEXT REFERENCES folders(id),", "");
+            .replace("folder_id TEXT REFERENCES folders(id),", "").replace(",grid TEXT", "");
         connection.execute_batch(&schema).unwrap();
         connection.execute("INSERT INTO documents(id,title,secret,sequence,sync_head) VALUES(?1,'Alt',?2,3,'head')", params![DOCUMENT_ID, "7".repeat(64)]).unwrap();
         connection.execute("INSERT INTO topics VALUES('local-topic',?1,'Mitschrift',0)", [DOCUMENT_ID]).unwrap();
@@ -591,4 +591,39 @@ fn deleting_a_folder_deletes_its_topics_but_never_the_last_one() {
     assert_eq!(notebook.topics.iter().map(|topic| topic.id.clone()).collect::<Vec<_>>(), vec![kept]);
     assert_eq!(db.connection.query_row("SELECT count(*) FROM strokes", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     assert!(db.delete_folder(DOCUMENT_ID, &folder).is_err());
+}
+
+#[test]
+fn private_grids_of_earlier_releases_become_part_of_the_notebook() {
+    let directory = TestDirectory::new();
+    let grid = |style: &str, spacing: u32| Some(Grid { style: style.into(), spacing });
+    let second = {
+        let mut db = Database::open(&directory.database()).unwrap();
+        let second = db.create_topic(DOCUMENT_ID, "Zweites", &[]).unwrap();
+        assert!(db.outgoing_changes(DOCUMENT_ID, 0).unwrap()[0].change["notebook"].get("grid").is_none(), "old servers accept notebooks without grids");
+        // Invalid and unknown entries are dropped like before.
+        let stored = format!(r#"{{"default":{{"style":"squares","spacing":5}},"topics":{{"{second}":{{"style":"dots","spacing":8}},"local-topic":{{"style":"hex","spacing":5}}}},"pages":{{"local-page":{{"style":"none","spacing":5}},"gone":{{"style":"dots","spacing":4}}}}}}"#);
+        db.preference(&format!("grid:{DOCUMENT_ID}"), &stored).unwrap();
+        db.preference("grid-last", r#"{"style":"dots","spacing":4}"#).unwrap();
+        second
+    };
+    let before = { let db = Database::open(&directory.database()).unwrap(); db.sync_status(DOCUMENT_ID).unwrap().sequence };
+    let mut db = Database::open(&directory.database()).unwrap();
+    assert_eq!(db.sync_status(DOCUMENT_ID).unwrap().sequence, before, "adopted only once");
+    let notebook = db.notebook(DOCUMENT_ID).unwrap().notebook;
+    assert_eq!((notebook.grid.clone(), notebook.topics[0].grid.clone(), notebook.topics[1].grid.clone(), notebook.topics[0].pages[0].grid.clone()),
+        (grid("squares", 5), None, grid("dots", 8), grid("none", 5)));
+    let keys: Vec<_> = db.library().unwrap().preferences.into_keys().collect();
+    assert_eq!(keys, vec!["grid-last"]);
+    let change = db.outgoing_changes(DOCUMENT_ID, before - 1).unwrap().remove(0).change;
+    assert_eq!(change["notebook"]["topics"][1]["grid"]["spacing"], 8);
+    assert_eq!(change["notebook"]["topics"][0]["pages"][0]["grid"]["style"], "none");
+
+    db.set_grid(DOCUMENT_ID, &second, None).unwrap();
+    db.set_grid(DOCUMENT_ID, PAGE_ID, grid("lines", 10).as_ref()).unwrap();
+    assert!(db.set_grid(DOCUMENT_ID, PAGE_ID, grid("lines", 7).as_ref()).is_err());
+    assert!(db.set_grid(DOCUMENT_ID, "gone", None).is_err());
+    let copy = db.restore_notebook(&db.backup_notebook(DOCUMENT_ID).unwrap()).unwrap();
+    let restored = db.notebook(&copy).unwrap().notebook;
+    assert_eq!((restored.grid, restored.topics[1].grid.clone(), restored.topics[0].pages[0].grid.clone()), (grid("squares", 5), None, grid("lines", 10)));
 }

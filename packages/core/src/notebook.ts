@@ -6,6 +6,8 @@ import { MAX_PAGE_TEXTS, validPageText } from "./texts.js";
 import type { PageText } from "./texts.js";
 import { validFolders } from "./folders.js";
 import type { Folder } from "./folders.js";
+import { validGrid } from "./grid.js";
+import type { Grid } from "./grid.js";
 export const MAX_DOCUMENT_HEIGHT = 1000000000;
 export const MAX_NOTEBOOK_BYTES = 16000000;
 export const MAX_NOTEBOOK_POINTS = 2000000;
@@ -19,6 +21,8 @@ export interface NotePage extends PageSize {
     images?: PageImage[];
     /** Absent on pages without text boxes. */
     texts?: PageText[];
+    /** Own grid of the page; absent when it follows the topic. */
+    grid?: Grid;
     nextOrder: number;
 }
 export interface Topic {
@@ -27,6 +31,8 @@ export interface Topic {
     pages: NotePage[];
     /** Folder of the topic; absent at the top level. */
     folder?: string;
+    /** Grid of the topic; absent when it follows the notebook. */
+    grid?: Grid;
 }
 export interface Notebook {
     id: string;
@@ -34,6 +40,8 @@ export interface Notebook {
     topics: Topic[];
     /** Folders in display order; absent in notebooks without folders. */
     folders?: Folder[];
+    /** Default grid of all pages; absent without one. */
+    grid?: Grid;
 }
 export interface ViewPosition {
     pageId: string;
@@ -128,19 +136,19 @@ export function validNotebookSnapshot(value: unknown): value is NotebookSnapshot
         || !validTitle(value.notebook.title) || !Array.isArray(value.notebook.topics) || value.notebook.topics.length === 0
         || !record(value.position) || !validIdentity(value.position.pageId) || typeof value.position.y !== "number" || !Number.isFinite(value.position.y) || value.position.y < 0)
         return false;
-    if (!validFolders(value.notebook.folders, value.notebook.topics))
+    if (!validFolders(value.notebook.folders, value.notebook.topics) || !optionalGrid(value.notebook.grid))
         return false;
     const ids = new Set<string>();
     let pages = 0, points = 0;
     let current: NotePage | undefined;
     for (const topic of value.notebook.topics) {
-        if (!record(topic) || !validIdentity(topic.id) || ids.has(topic.id) || !validTitle(topic.title) || !Array.isArray(topic.pages) || !topic.pages.length)
+        if (!record(topic) || !validIdentity(topic.id) || ids.has(topic.id) || !validTitle(topic.title) || !Array.isArray(topic.pages) || !topic.pages.length || !optionalGrid(topic.grid))
             return false;
         ids.add(topic.id);
         for (const page of topic.pages) {
             if (++pages > MAX_NOTEBOOK_PAGES || !record(page) || !validIdentity(page.id) || ids.has(page.id) || !validTitle(page.title)
                 || page.width !== 1200 || !validHeight(page.height) || !Number.isSafeInteger(page.nextOrder) || (page.nextOrder as number) < 0
-                || (page.background != null && !validPdfBackground(page.background, MAX_NOTEBOOK_PAGES)) || !Array.isArray(page.strokes) || page.strokes.length > 50000)
+                || (page.background != null && !validPdfBackground(page.background, MAX_NOTEBOOK_PAGES)) || !Array.isArray(page.strokes) || page.strokes.length > 50000 || !optionalGrid(page.grid))
                 return false;
             ids.add(page.id);
             if (page.images !== undefined && !validPageImages(page.images, page.height as number, page.nextOrder as number))
@@ -166,6 +174,7 @@ export function validNotebookSnapshot(value: unknown): value is NotebookSnapshot
     return current !== undefined && value.position.y <= current.height && (value.position.focusY == null
         || (typeof value.position.focusY === "number" && Number.isFinite(value.position.focusY) && value.position.focusY >= 0 && value.position.focusY <= current.height));
 }
+const optionalGrid = (value: unknown): boolean => value === undefined || validGrid(value);
 function validPageImages(value: unknown, height: number, nextOrder: number): boolean {
     if (!Array.isArray(value) || value.length > MAX_PAGE_IMAGES)
         return false;

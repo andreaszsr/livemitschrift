@@ -1,8 +1,8 @@
 import { PDFDocument, PDFHexString, PDFName, PDFNumber, PDFString, StandardFonts, LineCapStyle, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, degrees } from 'pdf-lib';
 import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib';
-import { HIGHLIGHTER_OPACITY, linkParts, measureText, notebookPdfPlacement, pressureWidth, textBoxLayout, textFontHasCharacter } from '@livemitschrift/core';
+import { gridSpacingUnits, HIGHLIGHTER_OPACITY, linkParts, measureText, notebookPdfPlacement, pressureWidth, textBoxLayout, textFontHasCharacter } from '@livemitschrift/core';
 import fontkit from '@pdf-lib/fontkit';
-import type { NotePage, Topic } from '@livemitschrift/core';
+import type { Grid, NotePage, Topic } from '@livemitschrift/core';
 import { text as t } from './messages.js';
 
 const A4 = [595.28, 841.89] as const;
@@ -193,9 +193,29 @@ function drawInk(target: PDFPage, page: NotePage, offset: number): void {
     }
 }
 
+/**
+ * The page grid below everything else, on the whole slice. Dots are the round
+ * caps of zero-length dashes, so a page needs one line per row, not one circle per dot.
+ */
+function drawGrid(target: PDFPage, grid: Grid, offset: number): void {
+    if (grid.style === 'none') return;
+    const spacing = gridSpacingUnits(grid.spacing), left = MARGIN, right = A4[0] - MARGIN, top = A4[1] - MARGIN, bottom = MARGIN;
+    const dots = grid.style === 'dots', color = dots ? rgb(.68, .73, .79) : rgb(.86, .89, .93);
+    const stroke = dots ? {color, thickness: 1.2, lineCap: LineCapStyle.Round, dashArray: [0, spacing * SCALE]} : {color, thickness: .5};
+    for (let row = Math.ceil(offset / spacing); row * spacing <= offset + EXPORT_SLICE_HEIGHT; row++) {
+        const y = top - (row * spacing - offset) * SCALE;
+        target.drawLine({start: {x: left, y}, end: {x: right, y}, ...stroke});
+    }
+    if (grid.style !== 'squares') return;
+    for (let x = left; x <= right + 1e-6; x += spacing * SCALE) target.drawLine({start: {x, y: top}, end: {x, y: bottom}, ...stroke});
+}
+
 /** Vector export; PDF backgrounds and ink share the editor's document transform. */
 export async function exportTopicPdf(topic: Topic, readAsset: (id: string, pageNumber?: number) => Promise<Uint8Array>,
-    options: {pagewiseAssets?: boolean; notes?: ExportNotes; readImage?: (assetId: string) => Promise<Uint8Array>;
+    options: {pagewiseAssets?: boolean;
+        /** Grid of each page; without it the export has none. */
+        grid?: (page: NotePage) => Grid;
+        notes?: ExportNotes; readImage?: (assetId: string) => Promise<Uint8Array>;
         /** The bundled text box fonts; required when a page has text boxes. */
         readFonts?: () => Promise<{sans: Uint8Array; mono: Uint8Array}>} = {}): Promise<Uint8Array> {
     // Notes below the ink still need their slice.
@@ -251,6 +271,7 @@ export async function exportTopicPdf(topic: Topic, readAsset: (id: string, pageN
         for (let offset = 0, slice = 0; offset < contentHeight(page); offset += EXPORT_SLICE_HEIGHT, slice++) {
             const target = result.addPage([...A4]);
             target.pushOperators(pushGraphicsState(), rectangle(MARGIN, MARGIN, A4[0] - 2 * MARGIN, A4[1] - 2 * MARGIN), clip(), endPath());
+            if (options.grid) drawGrid(target, options.grid(page), offset);
             if (embedded && background) {
                 const placement = notebookPdfPlacement(background), x = MARGIN + placement.x * SCALE;
                 const bottom = A4[1] - MARGIN - (placement.height - offset) * SCALE;

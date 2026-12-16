@@ -52,9 +52,9 @@ or browse on their own, and they need no account or app.
     re-encoded, which drops camera and location metadata.
   - Laser pointer, which readers see too and which is never saved.
   - Undo and redo.
-- **Page grid.** Squares, lines or dots (4–10 mm) behind PDFs and ink, only for
-  the lecturer: readers and PDF exports never show it. A default per notebook
-  (asked when creating one), changeable per topic and per page.
+- **Page grid.** Squares, lines or dots (4–10 mm) behind PDFs and ink. A default
+  per notebook (asked when creating one), changeable per topic and per page.
+  Readers see it too and can hide it; the app's PDF export leaves it out.
 - **Lecture navigation.** ←/→ and Page Up/Down change pages, so presenter remotes
   and tablet ExpressKeys work. "Ganze Seite" zoom fits the slide and all annotations to the screen.
 - **Writing bar.** The bar can be configured, floating or docked; a click on its
@@ -84,6 +84,8 @@ or browse on their own, and they need no account or app.
     their browser only (no account, nothing sent to the server) and can be
     saved to and loaded from a file. The PDF download can include them as PDF
     comments (sticky notes), optionally also as printable text.
+- **Page grid.** Students see the lecturer's grid and can hide it. While shown, it
+  is also in their PDF download.
 - **PDF download.** Students can download the current topic as a PDF, including
   the slides and the confirmed ink.
 - **Reliable sync.** Changes go through a transactional local outbox. Notes stay

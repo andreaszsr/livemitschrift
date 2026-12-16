@@ -1,6 +1,6 @@
-import { folderOf, moveFolder, moveTopic, topicGroups, applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
+import { effectiveGrid, gridSpacingUnits, NO_GRID, parseGrid, folderOf, moveFolder, moveTopic, topicGroups, applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
-import type { Folder, TopicArrangement, InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
+import type { Folder, Grid, TopicArrangement, InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
 import { LinePreview } from './line-preview.js';
 import { ShapePreview } from './shape-preview.js';
@@ -11,12 +11,12 @@ import type { SelectionBarAction } from './selection-bar.js';
 import sansFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftSans.ttf?url';
 import monoFontUrl from '@livemitschrift/ui/fonts/LiveMitschriftMono.ttf?url';
 import { loadPdfDocument, NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { actionAnchor, button, escapeHtml, icon, ImageLayer, openActionMenu, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
+import { actionAnchor, button, escapeHtml, GridLayer, icon, ImageLayer, openActionMenu, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
 import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
 import { closeApp, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
 import { encode as encodeQr } from 'uqr';
-import { acknowledgeChanges, arrangeTopics, createFolder, deleteFolder, backupNotebook, createNotebook, createTopic, deleteNotebook, deleteTopic, editPage, forgetPublisherKey, insertBlankPage, loadLibrary, loadNotebook, loadPublisherKey, outgoingChanges, renameItem, reorderItems, restoreNotebook, chooseExportFolder, exportPdfToFolder, savePublisherKey, setPreference, syncCheckpoint, syncStatus, syncTarget } from './notebook-store.js';
+import { acknowledgeChanges, arrangeTopics, createFolder, deleteFolder, backupNotebook, createNotebook, createTopic, deleteNotebook, deleteTopic, editPage, forgetPublisherKey, insertBlankPage, loadLibrary, loadNotebook, loadPublisherKey, outgoingChanges, renameItem, reorderItems, restoreNotebook, chooseExportFolder, exportPdfToFolder, savePublisherKey, setGrid, setPreference, syncCheckpoint, syncStatus, syncTarget } from './notebook-store.js';
 import type { Library, NotebookLoad } from './notebook-store.js';
 import { EditQueue } from './edit-queue.js';
 import { defaultExportRange, exportFileName, parsePageRange, validExportFileName } from './export-options.js';
@@ -29,8 +29,6 @@ import { InputDiagnostics } from './input-diagnostics.js';
 import { penPreferences, updatedWritingPins, withWidthMenu, writingActionGroup, writingActionIds } from './pen-presets.js';
 import type { PenPreferences } from './pen-presets.js';
 import { penPresetsForm } from './pen-presets-dialog.js';
-import { effectiveGrid, GRID_CSS_PROPERTIES, gridBackground, gridPreferenceKey, gridSpacingUnits, LAST_GRID_KEY, parseGrid, parseNotebookGrid, serializeNotebookGrid } from './page-grid.js';
-import type { NotebookGrid } from './page-grid.js';
 import { gridFields } from './grid-dialog.js';
 import { LAST_PAGES_KEY, parseLastPages, rememberPage, resumePage } from './last-pages.js';
 import '@livemitschrift/ui/style.css';
@@ -50,6 +48,8 @@ catch {
 type Tool = 'pen' | 'eraser' | 'highlighter' | 'laser' | 'lasso' | 'shape' | 'text';
 /** Snap spacing when the page has no visible grid. */
 const DEFAULT_SNAP_MM = 5;
+/** The grid chosen last, proposed for the next new notebook. */
+const LAST_GRID_KEY = 'grid-last';
 const COLLAPSED_FOLDERS_KEY = 'collapsed-folders';
 const TOOL_KEYS: Record<string, Tool> = {p: 'pen', e: 'eraser', h: 'highlighter', l: 'laser', s: 'lasso', t: 'text'};
 /** Width of a new text box in document units (about 8.4 cm on A4). */
@@ -64,8 +64,7 @@ class Editor {
     private readonly ink = new InkDocument();
     private readonly viewport = element('viewport');
     private readonly paper = element('paper');
-    /** Lecturer-only grid, the bottom layer of the paper below PDF and ink. */
-    private readonly gridLayer = document.createElement('div');
+    private readonly gridLayer: GridLayer;
     private readonly canvas = element<HTMLCanvasElement>('page');
     private readonly renderer: ViewportInkRenderer;
     private readonly pdf: NotebookPdfRenderer;
@@ -156,9 +155,7 @@ class Editor {
     private maximum = -Infinity;
     constructor() {
         this.queue = new EditQueue(async edit => {if (this.persistent) await editPage(edit); this.publisher?.changed();}, () => this.status());
-        this.gridLayer.className = 'page-grid';
-        this.gridLayer.hidden = true;
-        this.paper.prepend(this.gridLayer);
+        this.gridLayer = new GridLayer(this.paper);
         this.renderer = new ViewportInkRenderer(this.canvas, this.paper, this.viewport, this.ink, this.pageSize, y => this.viewChanged(y));
         this.zoom = new ViewportZoom(this.paper, this.viewport, this.pageSize, {
             native: nativeInputAvailable(), enabled: () => this.ready && !this.busy && !this.closing,
@@ -1037,7 +1034,7 @@ class Editor {
         this.ink.replace({ type: 'snapshot', page: this.pageSize, strokes: page.strokes });
         page.strokes = [...this.ink.strokes.values()];
         this.sizePaper();
-        this.applyGrid();
+        this.gridLayer.render(this.pageGrid());
         this.images.render(page.images ?? []);
         this.texts.render(page.texts ?? []);
         this.viewport.scrollTop = (this.positions[page.id] ?? 0) * this.paper.getBoundingClientRect().width / page.width;
@@ -1098,7 +1095,7 @@ class Editor {
     // ---- Shapes and snapping ---------------------------------------------------
     /** Grid spacing for snapping and axis ticks: the page's grid, else 5 mm. */
     private gridSpacing(): number {
-        const grid = effectiveGrid(this.notebookGrid(), this.currentTopic()?.id ?? '', this.current.id);
+        const grid = this.pageGrid();
         return gridSpacingUnits(grid.style === 'none' ? DEFAULT_SNAP_MM : grid.spacing);
     }
     private snapped(point: {x: number; y: number}): {x: number; y: number} {
@@ -1869,52 +1866,43 @@ class Editor {
     /** New notebook: title and its default grid, preset with the grid chosen last. */
     private createNotebookDialog(): void {
         let grid = parseGrid(this.library.preferences[LAST_GRID_KEY]);
-        const fields = gridFields(t().gridPrivate, grid, null, next => { if (next) grid = next; });
+        const fields = gridFields(t().grid, grid, null, next => { if (next) grid = next; });
         this.askTitle(t().createNotebook, t().newCourse, name => this.run(async () => {
             await this.requireSaved();
             const id = await createNotebook(name);
             this.library = await loadLibrary();
             // Written after reloading the library, which would drop unsaved in-memory preferences.
             this.preference(LAST_GRID_KEY, JSON.stringify(grid));
-            this.preference(gridPreferenceKey(id), serializeNotebookGrid({default: grid, topics: {}, pages: {}}, [], []));
+            if (grid.style !== 'none') await setGrid(id, id, grid);
             await this.selectNotebook(id);
         }), t().create, fields);
     }
     private currentTopic(): Topic | undefined { return this.notebook.topics.find(topic => topic.pages.some(page => page.id === this.current.id)); }
-    private notebookGrid(): NotebookGrid { return parseNotebookGrid(this.library.preferences[gridPreferenceKey(this.notebook.id)]); }
-    private applyGrid(): void {
-        const css = gridBackground(effectiveGrid(this.notebookGrid(), this.currentTopic()?.id ?? '', this.current.id));
-        this.gridLayer.hidden = !css;
-        for (const property of GRID_CSS_PROPERTIES) this.gridLayer.style.setProperty(property, css?.[property] ?? '');
-    }
-    /** Grid of the notebook, the current topic and the current page; changes apply immediately. */
+    private pageGrid(): Grid { return effectiveGrid(this.notebook, this.currentTopic(), this.current); }
+    /** Grid of the notebook, the current topic and the current page; changes apply and synchronize immediately. */
     private gridDialog(): void {
-        const topic = this.currentTopic();
-        if (!topic) return;
-        const page = this.current, number = topic.pages.indexOf(page) + 1, dialog = this.dialog(t().grid), body = document.createElement('div');
-        const hint = document.createElement('p');
+        if (!this.currentTopic()) return;
+        const dialog = this.dialog(t().grid), body = document.createElement('div'), hint = document.createElement('p');
         hint.textContent = t().gridHint;
-        const save = (change: (grid: NotebookGrid) => void): void => {
-            const grid = this.notebookGrid();
-            change(grid);
-            this.preference(gridPreferenceKey(this.notebook.id), serializeNotebookGrid(grid, this.notebook.topics.map(item => item.id), notebookPages(this.notebook).map(item => item.id)));
-            this.applyGrid();
-            render();
+        const save = (item: string, grid: Grid | null): void => {
+            body.inert = true;
+            this.run(async () => {
+                try { await this.requireSaved(); await setGrid(this.notebook.id, item, grid); await this.reloadMetadata(); }
+                finally { render(); }
+            });
         };
         const render = (): void => {
-            const grid = this.notebookGrid(), topicGrid = grid.topics[topic.id] ?? null;
+            const notebook = this.notebook, topic = this.currentTopic()!, page = this.current;
+            const bookGrid = notebook.grid ?? NO_GRID;
+            body.inert = false;
             body.replaceChildren(
-                gridFields(t().gridNotebook, grid.default, null, next => save(value => {
+                gridFields(t().gridNotebook, bookGrid, null, next => {
                     if (!next) return;
-                    value.default = next;
                     this.preference(LAST_GRID_KEY, JSON.stringify(next));
-                })),
-                gridFields(t().gridTopic(topic.title), topicGrid, {label: t().gridLikeNotebook, grid: grid.default}, next => save(value => {
-                    if (next) value.topics[topic.id] = next; else delete value.topics[topic.id];
-                })),
-                gridFields(t().gridPage(number), grid.pages[page.id] ?? null, {label: t().gridLikeTopic, grid: topicGrid ?? grid.default}, next => save(value => {
-                    if (next) value.pages[page.id] = next; else delete value.pages[page.id];
-                })));
+                    save(notebook.id, next.style === 'none' ? null : next);
+                }),
+                gridFields(t().gridTopic(topic.title), topic.grid ?? null, {label: t().gridLikeNotebook, grid: bookGrid}, next => save(topic.id, next)),
+                gridFields(t().gridPage(topic.pages.indexOf(page) + 1), page.grid ?? null, {label: t().gridLikeTopic, grid: topic.grid ?? bookGrid}, next => save(page.id, next)));
         };
         render();
         dialog.append(hint, body);

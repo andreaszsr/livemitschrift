@@ -425,5 +425,6 @@ export { linkParts, linkedText } from './links.js';
 export { localize } from './localize.js';
 export { uiCatalogs } from './messages.js';
 export type { TextPart } from './links.js';
+export { GridLayer, gridBackground } from './page-grid.js';
 export { ImageLayer } from './image-layer.js';
 export { TextLayer } from './text-layer.js';

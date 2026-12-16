@@ -215,7 +215,10 @@ Button names are quoted as they appear in the German UI.
   grid points. Readers see each shape after pen-up; undo removes it at once.
 - **Page grid.** A new notebook asks for its grid, preset with the last choice.
   "Raster" changes notebook, topic and page; the grid lies behind PDF slides and
-  ink, zooms with the page and is absent from the reader view and PDF export.
+  ink, zooms with the page and is absent from the app's PDF export. Readers see
+  the change at once; their "Raster ausblenden" hides it on all pages, survives
+  a reload and also removes it from their PDF. After an update from 0.6 the
+  earlier grids are still set.
 
 ### Browser viewer
 
