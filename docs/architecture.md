@@ -79,6 +79,8 @@ system does not support collaborative editing.
     samples/s) before they are stored; strokes still start and end at the
     reported positions.
 - **Rendering.** Strokes are smoothed when drawn; the stored points stay unchanged.
+  - Calligraphy ink stores its nib angle per stroke (`nibAngle`). `nib.ts` derives
+    the filled shape from the points for canvas, thumbnails and PDF export.
   - Page grid: a CSS background layer below the PDF and ink canvases, sized in
     container query units of the paper, so it zooms without redrawing. Grid
     settings (notebook default, topic and page overrides) are local

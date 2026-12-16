@@ -4,6 +4,9 @@ import { accessError, publisherKey, publisherServer, uploadError } from './publi
 import type { SharingState } from './sharing-state.js';
 import { text as t } from './messages.js';
 
+/** Close reason of a server that does not know a field or operation, e.g. an older release. */
+const UNKNOWN_OPERATION = 'Invalid synchronization operation.';
+
 class SyncProtocolError extends Error {}
 
 interface Revision {sequence: number; head: string}
@@ -88,7 +91,7 @@ export class DeltaPublisher {
     private fail(code: number, detail?: string): void {
         this.reset(); if (!this.enabled) return;
         if ([1008, 1009, 4009, 4401, 4403, 4413, 4426, 4429, 4503].includes(code)) {
-            this.state({phase: 'error', viewerUrl: this.viewerUrl, detail: accessError(code) ?? detail ?? t().syncRejected}); return;
+            this.state({phase: 'error', viewerUrl: this.viewerUrl, detail: accessError(code) ?? (detail === UNKNOWN_OPERATION ? t().serverOutdated : detail) ?? t().syncRejected}); return;
         }
         this.state({phase: 'reconnecting', viewerUrl: this.viewerUrl, detail});
         this.retryTimer = window.setTimeout(() => {void this.connect();}, Math.min(500 * 2 ** this.retries++, 5000));

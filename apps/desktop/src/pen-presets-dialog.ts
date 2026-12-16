@@ -6,7 +6,7 @@ import {text as t} from './messages.js';
 /** Edit a draft; closing the dialog without applying never changes drawing. */
 export function penPresetsForm(dialog: HTMLDialogElement, current: PenPreferences,
     save: (next: PenPreferences) => void): void {
-    let colors = [...current.colors], widths = [...current.widths], markerColors = [...current.markerColors], markerWidths = [...current.markerWidths];
+    let colors = [...current.colors], widths = [...current.widths], markerColors = [...current.markerColors], markerWidths = [...current.markerWidths], nibWidths = [...current.nibWidths];
     const form = document.createElement('form');
     form.className = 'pen-presets-form';
     const hint = document.createElement('p');
@@ -74,12 +74,13 @@ export function penPresetsForm(dialog: HTMLDialogElement, current: PenPreference
             addWidth.title = t().presetWidthAddHint;
         };
         widthEditor(t().presetWidths, 'pen', () => widths);
+        widthEditor(t().presetNibWidths, 'nib', () => nibWidths);
         widthEditor(t().presetMarkerWidths, 'marker', () => markerWidths);
         const error = document.createElement('p'); error.id = 'pen-presets-error'; error.setAttribute('role', 'alert'); error.hidden = true;
         const actions = document.createElement('div'); actions.className = 'dialog-actions';
         const reset = document.createElement('button'); reset.type = 'button'; reset.textContent = t().presetDefaults;
         reset.title = t().presetDefaultsHint;
-        reset.addEventListener('click', () => {const defaults = penPreferences(null); colors = defaults.colors; widths = defaults.widths; markerColors = defaults.markerColors; markerWidths = defaults.markerWidths; render();});
+        reset.addEventListener('click', () => {const defaults = penPreferences(null); colors = defaults.colors; widths = defaults.widths; markerColors = defaults.markerColors; markerWidths = defaults.markerWidths; nibWidths = defaults.nibWidths; render();});
         const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = t().cancel; cancel.addEventListener('click', () => dialog.close());
         cancel.title = t().presetCancelHint;
         const submit = document.createElement('button'); submit.type = 'submit'; submit.className = 'primary'; submit.textContent = t().presetApply;
@@ -89,11 +90,11 @@ export function penPresetsForm(dialog: HTMLDialogElement, current: PenPreference
     form.addEventListener('submit', event => {
         event.preventDefault();
         if (!form.reportValidity()) return;
-        if (new Set(colors).size !== colors.length || new Set(widths).size !== widths.length || new Set(markerColors).size !== markerColors.length || new Set(markerWidths).size !== markerWidths.length) {
+        if (new Set(colors).size !== colors.length || new Set(widths).size !== widths.length || new Set(markerColors).size !== markerColors.length || new Set(markerWidths).size !== markerWidths.length || new Set(nibWidths).size !== nibWidths.length) {
             const error = form.querySelector<HTMLElement>('#pen-presets-error')!;
             error.textContent = t().presetDuplicates; error.hidden = false; return;
         }
-        save(penPreferences({...current, colors, widths, markerColors, markerWidths})); dialog.close();
+        save(penPreferences({...current, colors, widths, markerColors, markerWidths, nibWidths})); dialog.close();
     });
     render();
 }

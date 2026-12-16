@@ -177,6 +177,10 @@ Button names are quoted as they appear in the German UI.
   work.
 - **Page navigation.** ←/→ and Page Up/Down change pages, also from a presenter
   remote or a mapped ExpressKey. Arrow keys inside text inputs still edit text.
+- **Calligraphy pen.** Tap the active pen button and choose the calligraphy pen.
+  Strokes down to the right are broad, strokes up to the right fine, without gaps
+  or lag. Straightening, erasing, undo, thumbnails, the reader view and both PDF
+  exports show the same shape.
 - **Highlighter (H).** The highlighter is translucent and has constant width. No
   darker dots appear after lifting the pen. It appears translucent in the PDF
   export and in thumbnails.

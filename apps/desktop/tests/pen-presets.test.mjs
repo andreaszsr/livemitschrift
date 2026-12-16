@@ -24,10 +24,14 @@ test('stored favorites reject malformed, duplicate and unsafe drawing values', (
 
 test('favorites and selected pen round-trip and removed selections fall back to available values', () => {
     const marker = {markerColors:['#ffd400', '#7ed957'], markerColor:'#7ed957', markerWidths:[8, 14], markerWidth:8};
-    const value = {colors:['#123456', '#abcdef'], widths:[2, 8], color:'#abcdef', width:8, ...marker};
+    const nib = {calligraphy:true, nibWidths:[6, 9], nibWidth:9};
+    const value = {colors:['#123456', '#abcdef'], widths:[2, 8], color:'#abcdef', width:8, ...marker, ...nib};
     assert.deepEqual(penPreferences(JSON.parse(JSON.stringify(value))), value);
-    assert.deepEqual(penPreferences({...value, colors:['#123456'], widths:[2], markerColors:['#ffd400'], markerWidths:[12]}),
-        {colors:['#123456'], widths:[2], color:'#123456', width:2, markerColors:['#ffd400'], markerColor:'#ffd400', markerWidths:[12], markerWidth:12});
+    assert.deepEqual(penPreferences({...value, colors:['#123456'], widths:[2], markerColors:['#ffd400'], markerWidths:[12], nibWidths:[4, 7]}),
+        {colors:['#123456'], widths:[2], color:'#123456', width:2, markerColors:['#ffd400'], markerColor:'#ffd400', markerWidths:[12], markerWidth:12,
+            calligraphy:true, nibWidths:[4, 7], nibWidth:7});
+    // Preferences saved before the calligraphy pen keep the round pen.
+    assert.equal(penPreferences({colors:['#123456']}).calligraphy, false);
 });
 
 test('new favorites become visible while existing order and deliberately hidden slots are retained', () => {
@@ -43,8 +47,9 @@ test('additional custom colors and widths survive saving beyond the former favor
     const colors = Array.from({length: 12}, (_, index) => `#${(index * 12345).toString(16).padStart(6, '0')}`);
     const widths = [.5, 1, 1.5, 2, 3.5, 7, 10, 12, 16, 20];
     const pen = penPreferences({colors, widths, color: colors[9], width: 16});
-    const {markerColors, markerColor, markerWidths, markerWidth, ...penOnly} = penPreferences(JSON.parse(JSON.stringify(pen)));
+    const {markerColors, markerColor, markerWidths, markerWidth, calligraphy, nibWidths, nibWidth, ...penOnly} = penPreferences(JSON.parse(JSON.stringify(pen)));
     assert.ok(markerWidths.includes(markerWidth));
+    assert.ok(!calligraphy && nibWidths.includes(nibWidth));
     assert.deepEqual(penOnly, {colors, widths, color: colors[9], width:16});
     assert.equal(markerColor, markerColors[0]);
     assert.ok(writingActionIds(pen).includes('color-11'));

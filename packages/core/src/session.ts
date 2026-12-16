@@ -13,7 +13,7 @@ export class DrawingSession {
     readonly document: InkDocument,
     private readonly onChange: (change: DrawingChange | null, operation: Operation) => void,
     private readonly nextId: () => string = createStrokeId,
-    private readonly style: () => Pick<Stroke, "color" | "width" | "order" | "highlighter"> = () => ({ color: "#243147", width: 3.5 }),
+    private readonly style: () => Pick<Stroke, "color" | "width" | "order" | "highlighter" | "nibAngle"> = () => ({ color: "#243147", width: 3.5 }),
   ) {}
 
   start(point: Point): void {
