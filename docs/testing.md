@@ -192,7 +192,8 @@ Button names are quoted as they appear in the German UI.
   ⌫, ⌘C/⌘V and undo. In the app, a link opens only from a selected box.
 - **Lasso (S).** Select strokes by circling them and drag the selection. ⌘C, ⌘X
   and ⌘V work, also onto another page. Delete removes the selection. Undo
-  reverts each step. Readers see the result.
+  reverts each step. Readers see the result. Tap the button again and choose
+  the rectangle: it opens in every drag direction and selects the same way.
 - **Laser pointer (L).** It shows a dot with a short trail and fades out. It
   creates no stroke and no undo entry, is gone after reload, and readers on the
   same page see it.

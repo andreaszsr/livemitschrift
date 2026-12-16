@@ -166,6 +166,7 @@ Plain HTTP is accepted only on loopback. Remote servers require HTTPS.
   highlighter, lasso, laser pointer, grid, text, image insertion, shapes, snapping, a width
   menu and your color favorites, in groups. A selected image, text box or lasso
   selection shows a small bar to copy, cut, delete or edit it.
+  The lasso button switches between freehand and rectangle selection.
   Keyboard shortcuts: P pen, E eraser, H highlighter, S lasso, T text, L laser,
   F fullscreen.
 - **Notebooks.** The drawer button opens notebooks and topics. New topics
