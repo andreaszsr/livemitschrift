@@ -24,6 +24,26 @@ pub async fn open_live_viewer(url: String) -> Result<(), String> {
     }).await.map_err(|error| error.to_string())?
 }
 
+#[cfg(target_os = "macos")]
+fn write_text(pasteboard: &objc2_app_kit::NSPasteboard, text: &str) -> bool {
+    pasteboard.clearContents();
+    // SAFETY: an immutable string constant exported by AppKit.
+    let kind = unsafe { objc2_app_kit::NSPasteboardTypeString };
+    pasteboard.setString_forType(&objc2_foundation::NSString::from_str(text), kind)
+}
+
+/// WKWebView rejects `navigator.clipboard` in the sharing dialog, so macOS writes
+/// the read link natively. Elsewhere the error makes the app use the web API.
+#[tauri::command]
+pub fn copy_viewer_link(url: String) -> Result<(), String> {
+    let url = viewer_url(&url)?;
+    #[cfg(target_os = "macos")]
+    if write_text(&objc2_app_kit::NSPasteboard::generalPasteboard(), url.as_str()) { return Ok(()); }
+    #[cfg(not(target_os = "macos"))]
+    let _ = url;
+    Err("Cannot write to the clipboard.".into())
+}
+
 /// Links in text boxes: only https and mailto, without credentials.
 fn external_url(value: &str) -> Result<tauri::Url, String> {
     let url = tauri::Url::parse(value).map_err(|error| error.to_string())?;
@@ -57,6 +77,18 @@ mod tests {
         for url in ["http://example.org", "file:///etc/passwd", "javascript:alert(1)", "https://user:pw@example.org", "tel:123", "mailto:"] {
             assert!(external_url(url).is_err(), "{url}");
         }
+    }
+
+    /// Uses a private pasteboard; the user's clipboard stays untouched.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn writes_text_to_a_pasteboard() {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+        assert!(super::write_text(&pasteboard, "https://example.org/notebook/a"));
+        assert!(super::write_text(&pasteboard, "https://example.org/notebook/b"));
+        let text = pasteboard.stringForType(unsafe { NSPasteboardTypeString }).unwrap();
+        assert_eq!(text.to_string(), "https://example.org/notebook/b");
     }
 
     #[test]
