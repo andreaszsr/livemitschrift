@@ -59,6 +59,41 @@ def test_guard_keeps_room_for_other_clients(kind, limit):
     asyncio.run(scenario())
 
 
+def test_two_reconnect_waves_from_one_address_are_admitted(monkeypatch):
+    async def scenario():
+        clock = [1000.0]
+        monkeypatch.setattr('app.security.time.monotonic', lambda: clock[0])
+        finish, rejected = asyncio.Event(), []
+
+        async def app(scope, receive, send):
+            await finish.wait()
+
+        async def send(message):
+            rejected.append(message)
+
+        guard = PublicGuard(app, Settings(max_readers=200, max_connections=240), '')
+
+        async def wave():
+            nonlocal finish
+            finish = asyncio.Event()
+            tasks = [asyncio.create_task(guard(scope('192.0.2.1', 'websocket'), None, send)) for _ in range(150)]
+            await asyncio.sleep(0)
+            admitted = guard.readers
+            finish.set()
+            await asyncio.gather(*tasks)
+            return admitted
+
+        # The first connect and an immediate reconnect; the next full wave fits after the refill.
+        assert [await wave(), await wave()] == [150, 150] and not rejected
+        clock[0] += 30
+        assert await wave() == 150 and not rejected
+        # Connection floods from one address stay bounded.
+        for _ in range(4):
+            await wave()
+        assert rejected
+    asyncio.run(scenario())
+
+
 def test_waiting_publisher_sockets_are_bounded_and_released(monkeypatch):
     async def scenario():
         access, proceed = PublisherAccess(TEST_KEY), asyncio.Event()
