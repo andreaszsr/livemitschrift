@@ -14,7 +14,7 @@ import { loadPdfDocument, NotebookPdfRenderer, PageThumbnails } from '@livemitsc
 import { actionAnchor, button, escapeHtml, icon, ImageLayer, openActionMenu, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
 import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
-import { closeApp, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
+import { closeApp, copyLink, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
 import { encode as encodeQr } from 'uqr';
 import { acknowledgeChanges, backupNotebook, createNotebook, createTopic, deleteNotebook, deleteTopic, editPage, forgetPublisherKey, insertBlankPage, loadLibrary, loadNotebook, loadPublisherKey, outgoingChanges, renameItem, reorderItems, restoreNotebook, chooseExportFolder, exportPdfToFolder, savePublisherKey, setPreference, syncCheckpoint, syncStatus, syncTarget } from './notebook-store.js';
 import type { Library, NotebookLoad } from './notebook-store.js';
@@ -1458,7 +1458,7 @@ class Editor {
     }
     private async copyViewerLink(): Promise<void> {
         const field = element<HTMLInputElement>('share-link');
-        try { await navigator.clipboard.writeText(field.value); element('share-copy-status').textContent = t().linkCopied; }
+        try { await copyLink(field.value); element('share-copy-status').textContent = t().linkCopied; }
         catch { field.select(); element('share-copy-status').textContent = t().linkSelected; }
     }
     /** Large QR code for the projector; rendered on a canvas, no network access. */

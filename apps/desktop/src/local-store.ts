@@ -13,6 +13,12 @@ export function openLiveViewer(url: string): Promise<void> {
   return invoke("open_live_viewer", { url });
 }
 
+/** Native first: WKWebView rejects the web clipboard API in the sharing dialog. */
+export async function copyLink(url: string): Promise<void> {
+  try { await invoke("copy_viewer_link", { url }); }
+  catch { await navigator.clipboard.writeText(url); }
+}
+
 /** Open an https or mailto link from a text box in the default app. */
 export function openLink(url: string): Promise<void> {
   return invoke("open_link", { url });
