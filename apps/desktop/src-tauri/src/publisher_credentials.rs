@@ -118,17 +118,43 @@ fn write_key(server: &str, key: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// `stored` is false only when the Keychain entry was lost while it was replaced;
+/// the app then keeps the key in memory and tells the user.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct LoadedKey {
+    key: Option<String>,
+    stored: bool,
+}
+
+/// macOS lets only the app that created an entry read it without a prompt, and
+/// every ad-hoc signed build counts as a new app. Once the user has granted access,
+/// replace the entry so that this build is its creator. Updating it in place
+/// would keep the old creator.
+fn replace_entry(key: &str, forget: impl FnOnce() -> Result<(), String>, write: impl Fn(&str) -> Result<(), String>) -> bool {
+    // If removing fails, the old entry is still there and nothing is lost.
+    forget().is_err() || write(key).is_ok() || write(key).is_ok()
+}
+
 #[tauri::command]
-pub async fn load_publisher_key(server: String, interactive: Option<bool>) -> Result<Option<String>, String> {
+pub async fn load_publisher_key(server: String, interactive: Option<bool>) -> Result<LoadedKey, String> {
     let server = origin(&server)?;
     let interactive = interactive.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(feature = "storage-smoke-test")]
-        if !interactive && std::env::var("LIVEMITSCHRIFT_TEST_KEYCHAIN_LOCKED").as_deref() == Ok("1") {return Ok(None);}
-        let result = credential_access(interactive, || read_key(&server));
+        if !interactive && std::env::var("LIVEMITSCHRIFT_TEST_KEYCHAIN_LOCKED").as_deref() == Ok("1") {return Ok(LoadedKey {key: None, stored: true});}
         // Locked/unauthorized stores pause automatic publishing. Only an explicit
         // user action may ask macOS to grant access or report its detailed error.
-        if interactive {result} else {Ok(result.unwrap_or(None))}
+        let silent = credential_access(false, || read_key(&server));
+        if !interactive {return Ok(LoadedKey {key: silent.unwrap_or(None), stored: true});}
+        if let Ok(key) = silent {return Ok(LoadedKey {key, stored: true});}
+        credential_access(true, || {
+            let key = read_key(&server)?;
+            let stored = match &key {
+                Some(key) if cfg!(target_os = "macos") => replace_entry(key, || forget_key(&server), |key| write_key(&server, key)),
+                _ => true,
+            };
+            Ok(LoadedKey {key, stored})
+        })
     })
         .await
         .map_err(|e| e.to_string())?
@@ -156,6 +182,26 @@ pub async fn forget_publisher_key(server: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn replacing_an_entry_recreates_it_and_reports_a_lost_one() {
+        let entry = RefCell::new(Some("old".to_string()));
+        let forget = || { *entry.borrow_mut() = None; Ok(()) };
+        let write = |key: &str| { *entry.borrow_mut() = Some(key.into()); Ok(()) };
+        assert!(replace_entry("key", forget, write));
+        assert_eq!(entry.borrow().as_deref(), Some("key"));
+
+        // An entry that cannot be removed stays as it is.
+        assert!(replace_entry("key", || Err("denied".into()), |_| panic!("must not write")));
+
+        // One failed write is retried; two failures are reported.
+        let attempts = Cell::new(0);
+        let flaky = |_: &str| { attempts.set(attempts.get() + 1); if attempts.get() == 1 {Err("busy".into())} else {Ok(())} };
+        assert!(replace_entry("key", || Ok(()), flaky));
+        assert!(!replace_entry("key", || Ok(()), |_| Err("denied".into())));
+    }
+
     #[test]
     fn credentials_are_bound_to_a_secure_exact_server_origin() {
         assert_eq!(

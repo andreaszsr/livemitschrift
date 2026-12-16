@@ -1,4 +1,4 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, NIB_ANGLE, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
+import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, NIB_ANGLE, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer, rectangleOutline } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
 import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
@@ -14,7 +14,7 @@ import { loadPdfDocument, NotebookPdfRenderer, PageThumbnails } from '@livemitsc
 import { actionAnchor, button, escapeHtml, icon, ImageLayer, openActionMenu, openZoomMenu, TextLayer, Toolbar, toolbarPreferences, ViewportZoom } from '@livemitschrift/ui';
 import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
-import { closeApp, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
+import { closeApp, copyLink, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
 import { encode as encodeQr } from 'uqr';
 import { acknowledgeChanges, backupNotebook, createNotebook, createTopic, deleteNotebook, deleteTopic, editPage, forgetPublisherKey, insertBlankPage, loadLibrary, loadNotebook, loadPublisherKey, outgoingChanges, renameItem, reorderItems, restoreNotebook, chooseExportFolder, exportPdfToFolder, savePublisherKey, setPreference, syncCheckpoint, syncStatus, syncTarget } from './notebook-store.js';
 import type { Library, NotebookLoad } from './notebook-store.js';
@@ -112,7 +112,9 @@ class Editor {
     private readonly linePreview: LinePreview;
     /** Lasso state: the selected strokes (as on the page), the path being drawn, an active move. */
     private selection: Stroke[] = [];
-    private lassoPath: Point[] | null = null;
+    private lassoPath: Vector[] | null = null;
+    /** How the lasso tool selects; a rectangle is kept in `lassoPath` as a four-corner outline. */
+    private selectionMode: 'lasso' | 'rectangle' = 'lasso';
     private move: {start: Point; offset: Vector; frame: number | null} | null = null;
     /** App-internal clipboard; pasting works across pages and notebooks. */
     private clipboard: {strokes: Stroke[]; pageId: string; pastes: number} | null = null;
@@ -262,7 +264,12 @@ class Editor {
     private lassoPoints(points: Point[]): void {
         const last = points.at(-1);
         if (!last) return;
-        if (this.lassoPath) { this.lassoPath.push(...points); this.selectionOverlay.lasso(this.lassoPath); return; }
+        if (this.lassoPath) {
+            if (this.selectionMode === 'rectangle') this.lassoPath = rectangleOutline(this.lassoPath[0]!, last);
+            else this.lassoPath.push(...points);
+            this.selectionOverlay.lasso(this.lassoPath);
+            return;
+        }
         this.selectionBar.hide();
         if (this.textDrag) { this.textMove(last); return; }
         if (this.imageDrag) { this.imageMove(last); return; }
@@ -800,6 +807,7 @@ class Editor {
             this.preference('toolbar-width-menu', 'true');
             const storedShape = this.library.preferences['shape-kind'];
             if (SHAPE_KINDS.includes(storedShape as ShapeKind)) this.shapeKind = storedShape as ShapeKind;
+            if (this.library.preferences['selection-mode'] === 'rectangle') this.selectionMode = 'rectangle';
             this.snap = this.library.preferences.snap === 'true';
             this.preference('toolbar-writing', JSON.stringify(this.toolbar.preferences));
             this.zoom.configure(parse(this.library.preferences['zoom-editor']));
@@ -827,7 +835,7 @@ class Editor {
                 if (this.modifiedTargets.has(target.notebookId)) continue;
                 try {
                     this.sharingServers.set(target.notebookId,target.server);
-                    const key=this.serverKeys.get(publisherServer(target.server).origin) ?? await loadPublisherKey(target.server);
+                    const key=this.serverKeys.get(publisherServer(target.server).origin) ?? (await loadPublisherKey(target.server)).key;
                     if (key) this.storedKeys.set(publisherServer(target.server).origin,key);
                     if (this.closing) return;
                     if (this.modifiedTargets.has(target.notebookId)) continue;
@@ -1128,6 +1136,15 @@ class Editor {
             choice(true, t().calligraphyPen, t().calligraphyPenChoice, 'nib'),
         ]);
     }
+    private selectionMenu(): void {
+        this.input.finish();
+        const choice = (mode: 'lasso' | 'rectangle', label: string, description: string, icon: string) => ({label, description, icon, checked: mode === this.selectionMode, value: mode,
+            run: () => { this.selectionMode = mode; this.preference('selection-mode', mode); this.selectTool('lasso'); }});
+        openActionMenu(actionAnchor('lasso'), t().chooseSelection, [
+            choice('lasso', t().lasso, t().lassoChoice, 'lasso'),
+            choice('rectangle', t().rectangleSelection, t().rectangleSelectionChoice, 'select-rectangle'),
+        ]);
+    }
     /** The width button's menu: the widths of the pen, the nib or the marker. */
     private widthMenu(): void {
         this.input.finish();
@@ -1343,7 +1360,7 @@ class Editor {
             redo: t().redoHint,
             pen: this.pen.calligraphy ? t().calligraphyPenHint : t().penHint,
             highlighter: t().highlighterHint,
-            lasso: t().lassoHint,
+            lasso: this.selectionMode === 'rectangle' ? t().rectangleSelectionHint : t().lassoHint,
             laser: t().laserHint,
             fullscreen: t().fullscreenHint,
             qr: t().qrHint,
@@ -1374,7 +1391,7 @@ class Editor {
             action('pen', this.pen.calligraphy ? t().calligraphyPen : t().pen, penIcon, () => { if (this.tool === 'pen') this.penMenu(); else this.selectTool('pen'); }, {pressed: this.drawingTool === 'pen', menu: () => this.penMenu()}),
             action('eraser', t().eraser, 'eraser', () => this.selectTool('eraser'), {pressed: this.drawingTool === 'eraser'}),
             action('highlighter', t().highlighter, 'marker', () => this.selectTool('highlighter'), {pressed: this.drawingTool === 'highlighter'}),
-            action('lasso', t().lasso, 'lasso', () => this.selectTool('lasso'), {pressed: this.drawingTool === 'lasso'}),
+            action('lasso', this.selectionMode === 'rectangle' ? t().rectangleSelection : t().lasso, this.selectionMode === 'rectangle' ? 'select-rectangle' : 'lasso', () => { if (this.tool === 'lasso') this.selectionMenu(); else this.selectTool('lasso'); }, {pressed: this.drawingTool === 'lasso', menu: () => this.selectionMenu()}),
             action('laser', t().laser, 'laser', () => this.selectTool('laser'), {pressed: this.drawingTool === 'laser'}),
             this.blankPageAction(action),
             action('grid', t().gridAction, 'grid', () => this.gridDialog()),
@@ -1477,7 +1494,7 @@ class Editor {
     }
     private async copyViewerLink(): Promise<void> {
         const field = element<HTMLInputElement>('share-link');
-        try { await navigator.clipboard.writeText(field.value); element('share-copy-status').textContent = t().linkCopied; }
+        try { await copyLink(field.value); element('share-copy-status').textContent = t().linkCopied; }
         catch { field.select(); element('share-copy-status').textContent = t().linkSelected; }
     }
     /** Large QR code for the projector; rendered on a canvas, no network access. */
@@ -1749,8 +1766,7 @@ class Editor {
                 if (wasCurrent) await this.requireSaved();
                 if (server && answer.option) {
                     // Withdraw first: afterwards the private secret is gone locally.
-                    const key = this.serverKeys.get(publisherServer(server).origin) ?? await loadPublisherKey(server, true);
-                    if (key) this.storedKeys.set(publisherServer(server).origin, key);
+                    const key = this.serverKeys.get(publisherServer(server).origin) ?? await this.loadStoredKey(server, true);
                     if (!key) throw new Error(t().withdrawNeedsKey);
                     await withdrawFromServer(server, key, wasCurrent ? this.loaded.secret : (await loadNotebook(id)).secret);
                 }
@@ -1897,14 +1913,21 @@ class Editor {
         element<HTMLDialogElement>('sharing-dialog').showModal();
         void this.fillPublisherKey();
     }
+    /** Remember what the keychain holds, so that sharing saves a lost entry again. */
+    private async loadStoredKey(server: string, interactive: boolean): Promise<string|null> {
+        const {key, stored} = await loadPublisherKey(server, interactive);
+        if (key) this.storedKeys.set(publisherServer(server).origin, stored ? key : null);
+        if (!stored) report(t().keychainEntryLost);
+        return key;
+    }
     private async fillPublisherKey(interactive=false): Promise<void> {
         const server=element<HTMLInputElement>('share-server').value, field=element<HTMLInputElement>('share-key');
         field.value='';
         try {
             const origin=publisherServer(server).origin, known=this.serverKeys.get(origin);
             // A key already known in this session needs no further Keychain access.
-            const key=known ?? await loadPublisherKey(server,interactive);
-            if (!known && key) {this.storedKeys.set(origin,key); this.serverKeys.set(origin,key);}
+            const key=known ?? await this.loadStoredKey(server,interactive);
+            if (!known && key) this.serverKeys.set(origin,key);
             // Only an explicit (interactive) lookup proves that nothing is stored.
             if (!known && !key && interactive) this.storedKeys.set(origin,null);
             if (element<HTMLInputElement>('share-server').value===server && !field.value) field.value=key ?? '';

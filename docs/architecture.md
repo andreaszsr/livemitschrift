@@ -120,6 +120,8 @@ system does not support collaborative editing.
   acknowledges it. Retries are idempotent.
 - **Credentials.** Publisher keys are optionally stored in the macOS Keychain.
   - Automatic startup reads only silently and never shows Keychain UI.
+  - After an explicit load that needed approval, the app replaces the entry, so
+    the running build becomes its creator and later starts read it silently.
   - If approval is needed, publishing waits until the user explicitly loads the
     key or enters it.
 

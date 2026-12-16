@@ -168,6 +168,7 @@ Plain HTTP is accepted only on loopback. Remote servers require HTTPS.
   selection shows a small bar to copy, cut, delete or edit it.
   The pen button switches between the round pen and a calligraphy pen with a
   45° nib and its own widths.
+  The lasso button switches between freehand and rectangle selection.
   Keyboard shortcuts: P pen, E eraser, H highlighter, S lasso, T text, L laser,
   F fullscreen.
 - **Notebooks.** The drawer button opens notebooks and topics. New topics
