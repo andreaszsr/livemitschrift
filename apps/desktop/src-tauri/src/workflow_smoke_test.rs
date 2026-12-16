@@ -206,7 +206,11 @@ fn writing_toolbar(webview:&Webview<Wry>)->TestResult<()> {
     click(webview,".pen-presets-form button[type=submit]")?;
     wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=color-0]').style.getPropertyValue('--ink-color')==='#123456'")?;
     width_listed(webview,0,"Strichdicke 2")?;
-    width_choose(webview,0)?;action(webview,"pen")?;
+    width_choose(webview,0)?;
+    // The active pen button opens the choice between the round pen and the calligraphy nib.
+    action(webview,"pen")?;click(webview,".action-menu [data-value=calligraphy]")?;
+    wait_for(webview,"document.querySelector('#toolbar [data-action=pen]').getAttribute('aria-label')==='Kalligrafie-Feder'")?;
+    action(webview,"pen")?;click(webview,".action-menu [data-value=round]")?;
     wait_for(webview,"!document.getElementById('editor-dialog').open&&document.querySelector('#toolbar [data-action=width]').getAttribute('aria-label')==='Strichdicke 2'")?;
     width_choose(webview,1)?;
     action(webview,"pen-presets")?;
