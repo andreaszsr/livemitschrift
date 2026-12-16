@@ -313,7 +313,9 @@ of the readers, WebSockets and active responses, so it cannot shut out all other
 lower it where clients have their own addresses. Students behind one campus NAT share the per-IP limits,
 so `deploy/compose.yaml` raises the readers to 200 and the WebSockets to 240
 (`MAX_READERS`, `MAX_CONNECTIONS` in `.env`): one address may then hold 150 readers,
-measured locally at about 80 MB backend memory. Run the 50-reader test
+measured locally at about 80 MB backend memory. An address may open twice its
+WebSocket share at once, so a lecture can connect and immediately reconnect after a
+restart or Wi-Fi drop; the allowance for one such wave refills in 30 s. Run the 50-reader test
 from a single public IP. The shared encoded-page cache targets
 16 MB, retaining at most one oversized page (page limit 64 MB). Limits are
 application bounds, not a guarantee against denial of service.
