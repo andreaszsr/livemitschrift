@@ -177,6 +177,10 @@ Button names are quoted as they appear in the German UI.
   work.
 - **Page navigation.** ←/→ and Page Up/Down change pages, also from a presenter
   remote or a mapped ExpressKey. Arrow keys inside text inputs still edit text.
+- **Calligraphy pen.** Tap the active pen button and choose the calligraphy pen.
+  Strokes down to the right are broad, strokes up to the right fine, without gaps
+  or lag. Straightening, erasing, undo, thumbnails, the reader view and both PDF
+  exports show the same shape.
 - **Highlighter (H).** The highlighter is translucent and has constant width. No
   darker dots appear after lifting the pen. It appears translucent in the PDF
   export and in thumbnails.
@@ -192,7 +196,8 @@ Button names are quoted as they appear in the German UI.
   ⌫, ⌘C/⌘V and undo. In the app, a link opens only from a selected box.
 - **Lasso (S).** Select strokes by circling them and drag the selection. ⌘C, ⌘X
   and ⌘V work, also onto another page. Delete removes the selection. Undo
-  reverts each step. Readers see the result.
+  reverts each step. Readers see the result. Tap the button again and choose
+  the rectangle: it opens in every drag direction and selects the same way.
 - **Laser pointer (L).** It shows a dot with a short trail and fades out. It
   creates no stroke and no undo entry, is gone after reload, and readers on the
   same page see it.

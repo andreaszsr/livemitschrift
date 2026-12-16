@@ -14,6 +14,8 @@ export interface Stroke {
   order?: number;
   /** Semi-transparent marker ink drawn with constant width. Absent for pen ink. */
   highlighter?: true;
+  /** Edge angle in degrees (0 to below 180) of a broad calligraphy nib. Absent for round pens and markers. */
+  nibAngle?: number;
 }
 
 /** Marker ink opacity shared by canvas rendering and PDF export. */

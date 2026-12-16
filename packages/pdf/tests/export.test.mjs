@@ -153,3 +153,17 @@ test('text boxes are real text in the bundled fonts, with link annotations, on t
     const fontNames = first.node.Resources().lookup(PDFName.of('Font'), PDFDict).values().map(ref => document.context.lookup(ref).lookup(PDFName.of('BaseFont')).toString());
     assert.ok(fontNames.some(name => name.includes('LiveMitschriftSans')) && fontNames.some(name => name.includes('LiveMitschriftMono')), fontNames.join());
 });
+
+test('calligraphy ink is exported as filled vector shapes across slices',async()=>{
+    const {decodePDFRawStream, PDFArray} = await import('pdf-lib');
+    const note=page(),wave=Array.from({length:161},(_,step)=>[100+step*6,200+Math.sin(step/5)*30,.6]);
+    note.strokes=[{...stroke(wave),nibAngle:45,width:10},{...stroke([[300,400,1],[800,EXPORT_SLICE_HEIGHT+200,1]]),id:'crossing',order:1,nibAngle:45,width:12},{...stroke([[500,300,1]]),id:'dot',order:2,nibAngle:45}];
+    const bytes=await exportTopicPdf({id:'topic',title:'Calligraphy',pages:[note]},async()=>{throw Error('Unexpected PDF read');});
+    const document=await PDFDocument.load(bytes);assert.equal(document.getPageCount(),2);
+    for(const target of document.getPages()){
+        const contents=target.node.Contents(),streams=contents instanceof PDFArray?contents.asArray().map(ref=>document.context.lookup(ref)):[contents];
+        const operators=streams.map(stream=>new TextDecoder('latin1').decode(decodePDFRawStream(stream).decode())).join('\n');
+        assert.match(operators,/1 j/,'round joins, otherwise sharp turns grow spikes');assert.match(operators,/\bB\b/,'filled and outlined');
+    }
+    await mkdir('../../output/pdf',{recursive:true});await writeFile('../../output/pdf/calligraphy-export.pdf',bytes);
+});

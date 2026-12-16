@@ -8,6 +8,10 @@ export interface PenPreferences {
     markerColor: string;
     markerWidths: number[];
     markerWidth: number;
+    /** Write with the broad calligraphy nib instead of the round pen; both share the colors. */
+    calligraphy: boolean;
+    nibWidths: number[];
+    nibWidth: number;
 }
 
 const DEFAULT_COLORS = ['#243147', '#356eaa', '#b44049', '#397566'];
@@ -16,6 +20,8 @@ export const DEFAULT_MARKER_COLORS = ['#ffd400', '#7ed957', '#5ce1e6', '#ff66c4'
 /** Marker widths stay within the stroke width limit (0.5–20) enforced by storage and server. */
 export const DEFAULT_MARKER_WIDTHS = [8, 14, 20];
 const DEFAULT_WIDTHS = [1.5, 3.5, 7];
+/** A broad nib needs wider edges than a round pen for the same handwriting. */
+const DEFAULT_NIB_WIDTHS = [5, 8, 12];
 
 /** Preferences are optional local data; reject malformed values before use. */
 export function penPreferences(value: unknown): PenPreferences {
@@ -26,7 +32,9 @@ export function penPreferences(value: unknown): PenPreferences {
     const colors = palette(input.colors), markerColors = palette(input.markerColors);
     const sizes = (value: unknown): number[] => Array.isArray(value) ? [...new Set(value
         .filter((width): width is number => typeof width === 'number' && Number.isFinite(width) && width >= .5 && width <= 20))] : [];
-    const widths = sizes(input.widths), markerWidths = sizes(input.markerWidths);
+    const widths = sizes(input.widths), markerWidths = sizes(input.markerWidths), nibWidths = sizes(input.nibWidths);
+    if (!nibWidths.length) nibWidths.push(...DEFAULT_NIB_WIDTHS);
+    const nibWidth = input.nibWidth ?? 8;
     if (!markerWidths.length) markerWidths.push(...DEFAULT_MARKER_WIDTHS);
     const markerWidth = input.markerWidth ?? 14;
     if (!colors.length) colors.push(...DEFAULT_COLORS);
@@ -37,7 +45,8 @@ export function penPreferences(value: unknown): PenPreferences {
     const width = input.width ?? 3.5;
     return {colors, widths, color: colors.includes(color) ? color : colors[0]!, width: widths.includes(width) ? width : widths[0]!,
         markerColors, markerColor: markerColors.includes(markerColor) ? markerColor : markerColors[0]!,
-        markerWidths, markerWidth: markerWidths.includes(markerWidth) ? markerWidth : markerWidths[Math.floor(markerWidths.length / 2)]!};
+        markerWidths, markerWidth: markerWidths.includes(markerWidth) ? markerWidth : markerWidths[Math.floor(markerWidths.length / 2)]!,
+        calligraphy: input.calligraphy === true, nibWidths, nibWidth: nibWidths.includes(nibWidth) ? nibWidth : nibWidths[Math.floor(nibWidths.length / 2)]!};
 }
 
 export function writingActionIds(pen: PenPreferences): string[] {

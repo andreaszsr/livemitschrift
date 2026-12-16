@@ -46,6 +46,7 @@ export function exportPdfToFolder(folder:string, name:string, replace:boolean, p
 export const backupNotebook = (notebookId:string):Promise<boolean> => invoke('backup_notebook',{notebookId});
 export const restoreNotebook = (bytes:Uint8Array):Promise<string> => invoke('restore_notebook',bytes);
 
-export const loadPublisherKey = (server:string,interactive=false):Promise<string|null> => invoke('load_publisher_key',{server,interactive});
+/** `stored` is false if the system keychain lost the entry while it was replaced. */
+export const loadPublisherKey = (server:string,interactive=false):Promise<{key:string|null;stored:boolean}> => invoke('load_publisher_key',{server,interactive});
 export const savePublisherKey = (server:string,key:string):Promise<void> => invoke('save_publisher_key',{server,key});
 export const forgetPublisherKey = (server:string):Promise<void> => invoke('forget_publisher_key',{server});

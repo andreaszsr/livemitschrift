@@ -26,6 +26,14 @@ class Stroke(MessageModel):
     points: list[Point] = Field(min_length=1, max_length=100_000)
     # Semi-transparent marker ink. Omitted for normal pen strokes.
     highlighter: Literal[True] | None = None
+    # Edge angle of a broad calligraphy nib in degrees. Omitted for round pens and markers.
+    nib_angle: float | None = Field(default=None, alias="nibAngle", ge=0, lt=180)
+
+    @model_validator(mode="after")
+    def one_tool(self):
+        if self.highlighter and self.nib_angle is not None:
+            raise ValueError("A stroke is either marker or calligraphy ink.")
+        return self
 
     @model_serializer(mode="wrap")
     def omit_default_tool(self, handler):
@@ -34,6 +42,9 @@ class Stroke(MessageModel):
         data = handler(self)
         if data.get("highlighter") is None:
             data.pop("highlighter", None)
+        if self.nib_angle is None:
+            data.pop("nibAngle", None)
+            data.pop("nib_angle", None)
         return data
 
 

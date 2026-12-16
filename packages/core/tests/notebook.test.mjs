@@ -55,3 +55,10 @@ test('marker strokes are optional and only accept highlighter=true',()=>{
   const state=snapshot();state.notebook.topics[0].pages[0].strokes[0].highlighter=true;assert.equal(validNotebookSnapshot(state),true);
   state.notebook.topics[0].pages[0].strokes[0].highlighter=false;assert.equal(validNotebookSnapshot(state),false);
 });
+
+test('the calligraphy nib angle is optional, bounded and excludes marker ink',()=>{
+  const state=snapshot(),ink=state.notebook.topics[0].pages[0].strokes[0];
+  for(const angle of [0,45,179.5]){ink.nibAngle=angle;assert.equal(validNotebookSnapshot(state),true);}
+  for(const angle of [-1,180,NaN,'45',null]){ink.nibAngle=angle;assert.equal(validNotebookSnapshot(state),false);}
+  ink.nibAngle=45;ink.highlighter=true;assert.equal(validNotebookSnapshot(state),false);
+});

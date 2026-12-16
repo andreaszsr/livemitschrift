@@ -24,6 +24,11 @@ export function lassoSelection(strokes: Iterable<Stroke>, polygon: Vector[], sha
     && stroke.points.filter(point => pointInPolygon(point, polygon)).length / stroke.points.length >= share);
 }
 
+/** Rectangular selection: a drag in any direction as a closed outline for `lassoSelection`. */
+export function rectangleOutline(start: Vector, end: Vector): Vector[] {
+  return [{ x: start.x, y: start.y }, { x: end.x, y: start.y }, { x: end.x, y: end.y }, { x: start.x, y: end.y }, { x: start.x, y: start.y }];
+}
+
 /** Bounding box including half the stroke width, so the frame encloses visible ink. */
 export function strokeBounds(strokes: Stroke[]): Bounds | null {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
