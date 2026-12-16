@@ -38,6 +38,7 @@ export const icons: Record<string, string> = {
     fullscreen: '<path d="M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5"/>',
     qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3Z M20 14v.01 M14 20h.01 M17 20h4v-3"/>',
     note: '<path d="M4 4h16v11l-5 5H4Z M15 20v-5h5 M8 9h8 M8 13h4"/>',
+    'select-rectangle': '<path d="M4 6h16v12H4Z" stroke-dasharray="3 2.5"/>',
     'shape-rectangle': '<path d="M4 6h16v12H4Z"/>',
     'shape-circle': '<circle cx="12" cy="12" r="8"/>',
     'shape-quadrant': '<path d="M5 20V4 M5 20h15 M5 4 3 7 M5 4l2 3 M20 20l-3-2 M20 20l-3 2 M9 19v2 M13 19v2 M4 16h2 M4 12h2"/>',
