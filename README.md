@@ -64,7 +64,8 @@ or browse on their own, and they need no account or app.
   right-click. Topics are reordered by dragging, also into and out of folders.
   Several topics can be selected (⌘-click, Shift-click or "Auswählen" in the
   right-click menu) and moved or deleted together.
-  Deleting a folder deletes its topics, after asking.
+  Deleting a folder deletes its topics, after asking. A notebook whose topics are
+  all deleted starts again with a blank one.
 - **Export and backup.** PDF export of a topic into a remembered folder per
   notebook (for example a Nextcloud folder), named `YYYY-MM-DD_topic_notebook`
   by default so files sort by date. The page range defaults to the

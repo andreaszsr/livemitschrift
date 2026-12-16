@@ -202,7 +202,7 @@ const de = {
     moveTopicsTo: (folder: string) => `Die ausgewählten Themen in den Ordner „${folder}“ verschieben.`,
     moveTopicsToTopLevel: 'Die ausgewählten Themen auf die oberste Ebene holen.',
     moveMarkedHint: 'Die ausgewählten Themen in einen Ordner oder auf die oberste Ebene verschieben.',
-    deleteMarkedHint: 'Die ausgewählten Themen mit allen Seiten löschen. Ein Thema muss übrig bleiben.',
+    deleteMarkedHint: 'Die ausgewählten Themen mit allen Seiten löschen.',
     moveToTopLevel: 'Das Thema aus dem Ordner auf die oberste Ebene holen.',
     moveFolderUp: 'Nach oben',
     moveFolderDown: 'Nach unten',
@@ -211,7 +211,6 @@ const de = {
     deleteFolderText: (topics: number, pages: number) => topics === 0 ? 'Der Ordner ist leer.'
         : `${topics === 1 ? 'Das Thema' : `Alle ${topics} Themen`} in diesem Ordner mit ${pages === 1 ? 'einer Seite' : `zusammen ${pages} Seiten`} und der Handschrift darauf ${topics === 1 ? 'wird' : 'werden'} ebenfalls gelöscht. Das lässt sich nicht rückgängig machen. Themen, die bleiben sollen, vorher auf die oberste Ebene verschieben.`,
     deleteFolderShared: ' Auf dem Server verschwinden sie beim nächsten Abgleich ebenfalls.',
-    folderHoldsAllTopics: 'Der Ordner enthält alle Themen des Notizbuchs. Ein Notizbuch braucht mindestens ein Thema; bitte zuerst eines auf die oberste Ebene verschieben.',
     folderLimit: (limit: number) => `Ein Notizbuch kann höchstens ${limit} Ordner haben.`,
     save: 'Speichern',
     newTopic: 'Neues Thema',
@@ -236,9 +235,9 @@ const de = {
     renameNotebook: 'Notizbuch umbenennen',
     deleteMenu: 'Löschen …',
     deleteForever: 'Endgültig löschen',
-    topicRequired: 'Ein Notizbuch braucht mindestens ein Thema.',
+    freshTopicNote: ' Das Notizbuch beginnt danach mit einem leeren Thema.',
     deleteTopicTitle: (topic: string) => `Thema „${topic}“ löschen?`,
-    deleteTopicText: (pages: number) => `${pages === 1 ? 'Die Seite' : `Alle ${pages} Seiten`} dieses Themas mit ihrer Handschrift werden gelöscht. Das lässt sich nicht rückgängig machen.`,
+    deleteTopicText: (pages: number) => `${pages === 1 ? 'Die Seite' : `Alle ${pages} Seiten`} dieses Themas mit ihrer Handschrift ${pages === 1 ? 'wird' : 'werden'} gelöscht. Das lässt sich nicht rückgängig machen.`,
     deleteTopicsTitle: (topics: number) => `${topics} Themen löschen?`,
     deleteTopicsText: (titles: string, pages: number) => `Ausgewählt: ${titles}. Alle ${pages} Seiten dieser Themen mit ihrer Handschrift werden gelöscht. Das lässt sich nicht rückgängig machen.`,
     deleteTopicShared: ' Auf dem Server verschwindet das Thema beim nächsten Abgleich ebenfalls.',
@@ -643,7 +642,7 @@ const en: typeof de = {
     moveTopicsTo: folder => `Move the selected topics into folder “${folder}”.`,
     moveTopicsToTopLevel: 'Take the selected topics to the top level.',
     moveMarkedHint: 'Move the selected topics into a folder or to the top level.',
-    deleteMarkedHint: 'Delete the selected topics with all pages. One topic must remain.',
+    deleteMarkedHint: 'Delete the selected topics with all pages.',
     moveToTopLevel: 'Take the topic out of its folder to the top level.',
     moveFolderUp: 'Move up',
     moveFolderDown: 'Move down',
@@ -652,7 +651,6 @@ const en: typeof de = {
     deleteFolderText: (topics, pages) => topics === 0 ? 'The folder is empty.'
         : `${topics === 1 ? 'The topic' : `All ${topics} topics`} in this folder with ${pages === 1 ? 'one page' : `${pages} pages in total`} and the handwriting on ${pages === 1 ? 'it' : 'them'} will be deleted too. This cannot be undone. Move topics you want to keep to the top level first.`,
     deleteFolderShared: ' They also disappear from the server at the next synchronization.',
-    folderHoldsAllTopics: 'The folder holds all topics of the notebook. A notebook needs at least one topic; please move one to the top level first.',
     folderLimit: limit => `A notebook can have at most ${limit} folders.`,
     save: 'Save',
     newTopic: 'New topic',
@@ -677,7 +675,7 @@ const en: typeof de = {
     renameNotebook: 'Rename notebook',
     deleteMenu: 'Delete …',
     deleteForever: 'Delete permanently',
-    topicRequired: 'A notebook needs at least one topic.',
+    freshTopicNote: ' The notebook then starts again with a blank topic.',
     deleteTopicTitle: topic => `Delete topic “${topic}”?`,
     deleteTopicText: pages => `${pages === 1 ? 'The page' : `All ${pages} pages`} of this topic and their handwriting will be deleted. This cannot be undone.`,
     deleteTopicsTitle: topics => `Delete ${topics} topics?`,
@@ -930,7 +928,6 @@ export function errorText(error: unknown): string {
     case 'page-texts': return messages.textLimit(number);
     case 'page-images': return messages.imageLimit(number);
     case 'last-notebook': return messages.lastNotebook;
-    case 'last-topic': return messages.folderHoldsAllTopics;
     case 'folders': return messages.folderLimit(number);
     default: return value;
     }

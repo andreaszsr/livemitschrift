@@ -23,10 +23,10 @@ export const setPreference = (key: string, value: string): Promise<void> => invo
 export const renameItem = (notebookId:string,itemId:string,title:string):Promise<void> => invoke('rename_item',{notebookId,itemId,title});
 export const reorderItems = (notebookId:string|null,ids:string[]):Promise<void> => invoke('reorder_items',{notebookId,ids});
 export const createFolder = (notebookId:string,title:string):Promise<string> => invoke('create_folder',{notebookId,title});
-/** Deletes the folder and every topic in it. */
+/** Deletes the folder and every topic in it; a notebook left without topics gets a blank one. */
 export const deleteFolder = (notebookId:string,folderId:string):Promise<void> => invoke('delete_folder',{notebookId,folderId});
 export const arrangeTopics = (notebookId:string,arrangement:TopicArrangement):Promise<void> => invoke('arrange_topics',{notebookId,...arrangement});
-/** Deletes all given topics in one step; at least one topic must remain. */
+/** Deletes all given topics in one step. If none is left, the notebook gets a new blank one. */
 export const deleteTopics = (notebookId:string,topicIds:string[]):Promise<void> => invoke('delete_topics',{notebookId,topicIds});
 export const deleteNotebook = (notebookId:string):Promise<void> => invoke('delete_notebook',{notebookId});
 export const syncStatus = (notebookId:string):Promise<{sequence:number;head:string;firstPending:number|null}> => invoke('sync_status',{notebookId});

@@ -1023,7 +1023,7 @@ class Editor {
             for (const [index, topic] of topics.entries())
                 row(topic, folder !== null, () => this.askTitle(t().rename, topic.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, topic.id, name); await this.reloadMetadata(); this.manage(); }), t().save),
                     step => topics[index + step] ? moveTopic(this.notebook, topic.id, folder?.id ?? null, step < 0 ? topics[index - 1]!.id : topics[index + 2]?.id ?? null) : null,
-                    () => this.deleteTopicFlow([topic.id], again), t().deleteTopicHint, this.notebook.topics.length > 1);
+                    () => this.deleteTopicFlow([topic.id], again), t().deleteTopicHint, true);
         }
         dialog.showModal();
     }
@@ -1731,7 +1731,7 @@ class Editor {
         move.append(document.createTextNode(t().moveTopicMenu)); remove.append(document.createTextNode(t().deleteMenu)); clear.append(document.createTextNode(t().unmarkTopics));
         remove.classList.add('danger');
         move.disabled = this.busy || !this.notebook.folders?.length;
-        remove.disabled = this.busy || this.markedTopics.size >= this.notebook.topics.length;
+        remove.disabled = this.busy;
         bar.append(count, move, remove, clear);
     }
     private topicsMarked(): Topic[] { return this.notebook.topics.filter(topic => this.markedTopics.has(topic.id)); }
@@ -1771,7 +1771,7 @@ class Editor {
             this.contextMenu(event, [
                 {label: t().moveTopicMenu, icon: 'folder-move', disabled: !this.notebook.folders?.length, run: () => this.moveTopicMenu(this.topicsMarked(), anchor)},
                 {label: t().unmarkTopics, icon: 'close', run: () => this.unmarkTopics()},
-                {label: t().deleteMenu, icon: 'trash', danger: true, disabled: this.markedTopics.size >= this.notebook.topics.length, run: () => this.deleteTopicFlow([...this.markedTopics])},
+                {label: t().deleteMenu, icon: 'trash', danger: true, run: () => this.deleteTopicFlow([...this.markedTopics])},
             ]);
             return;
         }
@@ -1780,7 +1780,7 @@ class Editor {
             {label: t().renameMenu, icon: 'pen', run: () => this.askTitle(t().renameTopic, topic.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, topic.id, name); await this.reloadMetadata(); }), t().save)},
             {label: t().markTopic, icon: 'checked', run: () => this.markTopic(topic.id)},
             {label: t().moveTopicMenu, icon: 'folder-move', disabled: !this.notebook.folders?.length, run: () => this.moveTopicMenu([topic], anchor)},
-            {label: t().deleteMenu, icon: 'trash', danger: true, disabled: this.notebook.topics.length <= 1, run: () => this.deleteTopicFlow([topic.id])},
+            {label: t().deleteMenu, icon: 'trash', danger: true, run: () => this.deleteTopicFlow([topic.id])},
         ]);
     }
     private moveTopicMenu(topics: Topic[], anchor: HTMLElement): void {
@@ -1830,14 +1830,13 @@ class Editor {
             {label: t().deleteMenu, icon: 'trash', danger: true, run: () => this.deleteFolderFlow(id)},
         ]);
     }
-    /** Deletes the folder with its topics, after asking; the notebook keeps at least one topic. */
+    /** Deletes the folder with its topics, after asking. */
     private deleteFolderFlow(id: string, after?: () => void): void {
         const folder = this.notebook.folders?.find(item => item.id === id);
         if (!folder) return;
         const inside = this.notebook.topics.filter(topic => topic.folder === id), pages = inside.flatMap(topic => topic.pages);
-        if (inside.length === this.notebook.topics.length) { report(t().folderHoldsAllTopics); return; }
         void this.confirmDelete(t().deleteFolderTitle(folder.title),
-            t().deleteFolderText(inside.length, pages.length) + (inside.length && this.enabledBooks.has(this.notebook.id) ? t().deleteFolderShared : '')).then(answer => {
+            t().deleteFolderText(inside.length, pages.length) + (inside.length && this.enabledBooks.has(this.notebook.id) ? t().deleteFolderShared : '') + this.freshTopicNote(inside)).then(answer => {
             if (!answer) return;
             this.run(async () => {
                 await this.requireSaved();
@@ -1885,13 +1884,17 @@ class Editor {
             document.body.append(dialog); dialog.showModal(); cancel.focus();
         });
     }
+    /** The storage layer adds a blank topic when none would be left; the confirmation says so. */
+    private freshTopicNote(deleted: Topic[]): string {
+        return deleted.length === this.notebook.topics.length ? t().freshTopicNote : '';
+    }
     private deleteTopicFlow(ids: string[], after?: () => void): void {
         const topics = this.notebook.topics.filter(item => ids.includes(item.id)), pages = topics.flatMap(topic => topic.pages);
-        if (!topics.length || topics.length >= this.notebook.topics.length) { report(t().topicRequired); return; }
+        if (!topics.length) return;
         const shared = this.enabledBooks.has(this.notebook.id), single = topics.length === 1 ? topics[0]! : null;
         const titles = topics.slice(0, 10).map(topic => topic.title).join(', ') + (topics.length > 10 ? ' …' : '');
         void this.confirmDelete(single ? t().deleteTopicTitle(single.title) : t().deleteTopicsTitle(topics.length),
-            (single ? t().deleteTopicText(pages.length) : t().deleteTopicsText(titles, pages.length)) + (shared ? single ? t().deleteTopicShared : t().deleteFolderShared : '')).then(answer => {
+            (single ? t().deleteTopicText(pages.length) : t().deleteTopicsText(titles, pages.length)) + (shared ? single ? t().deleteTopicShared : t().deleteFolderShared : '') + this.freshTopicNote(topics)).then(answer => {
             if (!answer) return;
             this.run(async () => {
                 await this.requireSaved();

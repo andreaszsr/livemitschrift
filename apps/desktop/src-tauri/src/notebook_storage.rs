@@ -98,6 +98,13 @@ pub(super) fn new_id(prefix: &str) -> StorageResult<String> { Ok(format!("{prefi
 pub(super) fn title(value: &str) -> StorageResult<()> {
     if value.trim().is_empty() || value.chars().count() > 200 { return Err("A title must contain 1 to 200 characters.".into()); } Ok(())
 }
+/// A notebook always has a topic to write on: insert the blank one it starts with.
+pub(super) fn insert_first_topic(tx: &rusqlite::Transaction<'_>, book: &str) -> StorageResult<()> {
+    let (topic, page) = (new_id("topic")?, new_id("page")?);
+    tx.execute("INSERT INTO topics(id,document_id,title,position) VALUES(?1,?2,'Mitschrift',0)", params![topic, book])?;
+    tx.execute("INSERT INTO pages(id,document_id,width,height,topic_id,title,position) VALUES(?1,?2,1200,1600,?3,'Seite 1',0)", params![page, book, topic])?;
+    Ok(())
+}
 pub(super) fn identity(value: &str) -> bool { !value.is_empty() && value.len() <= 80 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') }
 
 
@@ -121,11 +128,10 @@ impl Database {
     }
 
     pub fn create_notebook(&mut self, name: &str) -> StorageResult<String> {
-        title(name)?; let id=new_id("book")?; let topic=new_id("topic")?; let page=new_id("page")?;
+        title(name)?; let id=new_id("book")?;
         let transaction=self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute("INSERT INTO documents(id,title,secret,position) SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM documents",params![id,name,random_hex(32)?])?;
-        transaction.execute("INSERT INTO topics(id,document_id,title,position) VALUES(?1,?2,'Mitschrift',0)",params![topic,id])?;
-        transaction.execute("INSERT INTO pages(id,document_id,width,height,topic_id,title,position) VALUES(?1,?2,1200,1600,?3,'Seite 1',0)",params![page,id,topic])?;
+        insert_first_topic(&transaction, &id)?;
         super::sync::queue_structure(&transaction, &id)?; transaction.commit()?; Ok(id)
     }
 
