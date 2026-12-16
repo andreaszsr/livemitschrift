@@ -1,5 +1,5 @@
 //! A sequence and outgoing change commit in the same transaction as local data.
-use super::notebooks::{random_hex, title};
+use super::notebooks::{new_id, random_hex, read_folders, title, TopicPlace, MAX_FOLDERS};
 use super::*;
 use serde_json::{json, Value};
 
@@ -55,19 +55,35 @@ fn structure(db: &Connection, id: &str) -> StorageResult<Value> {
         r.get(0)
     })?;
     let topics = db
-        .prepare("SELECT id,title FROM topics WHERE document_id=?1 ORDER BY position")?
+        .prepare("SELECT id,title,folder_id FROM topics WHERE document_id=?1 ORDER BY position")?
         .query_map([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut result = Vec::new();
-    for (topic, title) in topics {
+    for (topic, title, folder) in topics {
         let pages=db.prepare("SELECT id,title,width,height,background,next_order FROM pages WHERE topic_id=?1 ORDER BY position")?
             .query_map([&topic],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
         let pages=pages.into_iter().map(|(id,title,width,height,background,next)|Ok(json!({"id":id,"title":title,"width":width,"height":height,"background":background.map(|v|serde_json::from_str::<Value>(&v)).transpose()?,"nextOrder":next,"strokes":[]}))).collect::<StorageResult<Vec<_>>>()?;
-        result.push(json!({"id":topic,"title":title,"pages":pages}));
+        let mut value = json!({"id":topic,"title":title,"pages":pages});
+        if let Some(folder) = folder { value["folder"] = folder.into(); }
+        result.push(value);
     }
-    Ok(json!({"id":id,"title":name,"topics":result}))
+    // Notebooks without folders keep their form, so older servers still accept them.
+    let mut notebook = json!({"id":id,"title":name,"topics":result});
+    let folders = read_folders(db, id)?;
+    if !folders.is_empty() { notebook["folders"] = serde_json::to_value(folders)?; }
+    Ok(notebook)
+}
+
+/// Delete a topic's pages with everything on them. The caller checks and queues.
+fn remove_topic(tx: &rusqlite::Transaction<'_>, topic: &str) -> StorageResult<()> {
+    for table in ["applied_edits", "strokes", "texts", "images"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE page_id IN (SELECT id FROM pages WHERE topic_id=?1)"), [topic])?;
+    }
+    tx.execute("DELETE FROM pages WHERE topic_id=?1", [topic])?;
+    tx.execute("DELETE FROM topics WHERE id=?1", [topic])?;
+    Ok(())
 }
 
 impl Database {
@@ -139,13 +155,12 @@ impl Database {
                 params![name, book],
             )?
         } else {
-            tx.execute(
-                "UPDATE topics SET title=?1 WHERE id=?2 AND document_id=?3",
-                params![name, item, book],
-            )?
+            // Identities are random, so at most one of the two tables matches.
+            tx.execute("UPDATE topics SET title=?1 WHERE id=?2 AND document_id=?3", params![name, item, book])?
+                + tx.execute("UPDATE folders SET title=?1 WHERE id=?2 AND document_id=?3", params![name, item, book])?
         };
         if changed != 1 {
-            return Err("Unknown notebook or topic.".into());
+            return Err("Unknown notebook, folder or topic.".into());
         }
         queue_structure(&tx, book)?;
         tx.commit()?;
@@ -163,15 +178,69 @@ impl Database {
         if topics <= 1 {
             return Err("Ein Notizbuch braucht mindestens ein Thema.".into());
         }
-        tx.execute("DELETE FROM applied_edits WHERE page_id IN (SELECT id FROM pages WHERE topic_id=?1)", [topic])?;
-        tx.execute("DELETE FROM strokes WHERE page_id IN (SELECT id FROM pages WHERE topic_id=?1)", [topic])?;
-        tx.execute("DELETE FROM texts WHERE page_id IN (SELECT id FROM pages WHERE topic_id=?1)", [topic])?;
-        tx.execute("DELETE FROM images WHERE page_id IN (SELECT id FROM pages WHERE topic_id=?1)", [topic])?;
-        tx.execute("DELETE FROM pages WHERE topic_id=?1", [topic])?;
-        tx.execute("DELETE FROM topics WHERE id=?1", [topic])?;
+        remove_topic(&tx, topic)?;
         queue_structure(&tx, book)?;
         tx.commit()?;
         self.prune_pdfs();
+        Ok(())
+    }
+    pub fn create_folder(&mut self, book: &str, name: &str) -> StorageResult<String> {
+        title(name)?;
+        let id = new_id("folder")?;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.query_row("SELECT id FROM documents WHERE id=?1", [book], |r| r.get::<_, String>(0))?;
+        let count: i64 = tx.query_row("SELECT count(*) FROM folders WHERE document_id=?1", [book], |r| r.get(0))?;
+        if count as usize >= MAX_FOLDERS {
+            return Err(format!("LM:folders:{MAX_FOLDERS}").into());
+        }
+        tx.execute("INSERT INTO folders SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM folders WHERE document_id=?2", params![id, book, name])?;
+        queue_structure(&tx, book)?;
+        tx.commit()?;
+        Ok(id)
+    }
+    /// Delete a folder together with all its topics; the app asks first. The last topics stay.
+    pub fn delete_folder(&mut self, book: &str, folder: &str) -> StorageResult<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: i64 = tx.query_row("SELECT count(*) FROM folders WHERE id=?1 AND document_id=?2", params![folder, book], |r| r.get(0))?;
+        if exists != 1 {
+            return Err("Unknown folder.".into());
+        }
+        let remaining: i64 = tx.query_row("SELECT count(*) FROM topics WHERE document_id=?1 AND folder_id IS NOT ?2", params![book, folder], |r| r.get(0))?;
+        if remaining == 0 {
+            return Err("LM:last-topic".into());
+        }
+        let topics = tx.prepare("SELECT id FROM topics WHERE folder_id=?1")?
+            .query_map([folder], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+        for topic in &topics { remove_topic(&tx, topic)?; }
+        tx.execute("DELETE FROM folders WHERE id=?1", [folder])?;
+        queue_structure(&tx, book)?;
+        tx.commit()?;
+        self.prune_pdfs();
+        Ok(())
+    }
+    /// Replace the order of all folders and topics and each topic's folder in one step.
+    pub fn arrange_topics(&mut self, book: &str, folders: &[String], topics: &[TopicPlace]) -> StorageResult<()> {
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids = |table: &str| -> StorageResult<std::collections::HashSet<String>> {
+            Ok(tx.prepare(&format!("SELECT id FROM {table} WHERE document_id=?1"))?.query_map([book], |r| r.get(0))?.collect::<Result<_, _>>()?)
+        };
+        let supplied: std::collections::HashSet<String> = folders.iter().cloned().collect();
+        let placed: std::collections::HashSet<String> = topics.iter().map(|topic| topic.id.clone()).collect();
+        if supplied.len() != folders.len() || placed.len() != topics.len() || supplied != ids("folders")? || placed != ids("topics")?
+            || topics.iter().any(|topic| topic.folder.as_ref().is_some_and(|folder| !supplied.contains(folder)))
+        {
+            return Err("Order must contain every item exactly once.".into());
+        }
+        for (position, id) in folders.iter().enumerate() {
+            tx.execute("UPDATE folders SET position=?1 WHERE id=?2", params![position as i64, id])?;
+        }
+        // Positions are unique per notebook: move them out of the way first.
+        tx.execute("UPDATE topics SET position=position+100000 WHERE document_id=?1", [book])?;
+        for (position, topic) in topics.iter().enumerate() {
+            tx.execute("UPDATE topics SET position=?1,folder_id=?2 WHERE id=?3", params![position as i64, topic.folder, topic.id])?;
+        }
+        queue_structure(&tx, book)?;
+        tx.commit()?;
         Ok(())
     }
     /// Delete a whole local notebook, including its outbox. The last notebook stays.
@@ -190,7 +259,7 @@ impl Database {
         tx.execute("DELETE FROM strokes WHERE page_id IN (SELECT id FROM pages WHERE document_id=?1)", [book])?;
         tx.execute("DELETE FROM texts WHERE page_id IN (SELECT id FROM pages WHERE document_id=?1)", [book])?;
         tx.execute("DELETE FROM images WHERE page_id IN (SELECT id FROM pages WHERE document_id=?1)", [book])?;
-        for table in ["pages", "topics", "outbox", "sync_targets"] {
+        for table in ["pages", "topics", "folders", "outbox", "sync_targets"] {
             tx.execute(&format!("DELETE FROM {table} WHERE document_id=?1"), [book])?;
         }
         tx.execute("DELETE FROM documents WHERE id=?1", [book])?;

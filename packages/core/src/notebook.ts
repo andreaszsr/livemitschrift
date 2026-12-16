@@ -4,6 +4,8 @@ import { MAX_PAGE_IMAGES, validPageImage } from "./images.js";
 import type { PageImage } from "./images.js";
 import { MAX_PAGE_TEXTS, validPageText } from "./texts.js";
 import type { PageText } from "./texts.js";
+import { validFolders } from "./folders.js";
+import type { Folder } from "./folders.js";
 export const MAX_DOCUMENT_HEIGHT = 1000000000;
 export const MAX_NOTEBOOK_BYTES = 16000000;
 export const MAX_NOTEBOOK_POINTS = 2000000;
@@ -23,11 +25,15 @@ export interface Topic {
     id: string;
     title: string;
     pages: NotePage[];
+    /** Folder of the topic; absent at the top level. */
+    folder?: string;
 }
 export interface Notebook {
     id: string;
     title: string;
     topics: Topic[];
+    /** Folders in display order; absent in notebooks without folders. */
+    folders?: Folder[];
 }
 export interface ViewPosition {
     pageId: string;
@@ -121,6 +127,8 @@ export function validNotebookSnapshot(value: unknown): value is NotebookSnapshot
     if (!record(value) || value.type !== "notebook" || !record(value.notebook) || !validIdentity(value.notebook.id)
         || !validTitle(value.notebook.title) || !Array.isArray(value.notebook.topics) || value.notebook.topics.length === 0
         || !record(value.position) || !validIdentity(value.position.pageId) || typeof value.position.y !== "number" || !Number.isFinite(value.position.y) || value.position.y < 0)
+        return false;
+    if (!validFolders(value.notebook.folders, value.notebook.topics))
         return false;
     const ids = new Set<string>();
     let pages = 0, points = 0;

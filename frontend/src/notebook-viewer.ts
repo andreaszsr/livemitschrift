@@ -1,4 +1,4 @@
-import { validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer, notebookPages, pageContentHeight, PAGE_SIZE, ViewportInkRenderer } from '@livemitschrift/core';
+import { folderOf, topicGroups, validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer, notebookPages, pageContentHeight, PAGE_SIZE, ViewportInkRenderer } from '@livemitschrift/core';
 import type { Notebook, NotebookEvent, NotebookSnapshot, NotePage, Topic, ViewPosition } from '@livemitschrift/core';
 import type { ExportNotes } from '@livemitschrift/pdf/export';
 import { NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
@@ -118,7 +118,11 @@ function notice(message: string): void { element('notice-text').textContent = me
 function sizePaper(): void {zoom.resize();}
 function display(page: NotePage, y = positions[page.id] ?? 0, subscribe = true): void {
     if (subscribe) connection.select(page.id);
-    if (current?.id !== page.id) laser.clear();
+    if (current?.id !== page.id) {
+        laser.clear();
+        const folder = notebook && folderOf(notebook, page.id);
+        if (folder) collapsedFolders.delete(folder);
+    }
     current = page;
     Object.assign(pageSize, { width: page.width, height: page.height });
     ink.replace({ type: 'snapshot', page: pageSize, strokes: page.strokes });
@@ -210,6 +214,8 @@ function update(): void {
         {id: 'placement', label: toolbar.preferences.floating ? t().dockToolbar : t().floatToolbar, description: toolbar.preferences.floating ? t().dockToolbarHint : t().floatToolbarHint, icon: toolbar.preferences.floating ? 'pin' : 'move', run: () => toolbar.toggleDock()},
     ]);
 }
+/** Folders closed in this visit; opening a page opens its folder again. */
+const collapsedFolders = new Set<string>();
 function drawer(): void {
     if (!notebook)
         return;
@@ -219,16 +225,32 @@ function drawer(): void {
     header.textContent = notebook.title;
     header.append(button(t().closeDrawer, 'close', () => { root.hidden = true; }, t().closeDrawerHint));
     root.append(header);
-    for (const topic of notebook.topics) {
+    const topicNode = (topic: Topic): void => {
         const node = document.createElement('button');
         node.type = 'button';
-        node.className = 'topic-button';
+        node.className = topic.folder ? 'topic-button in-folder' : 'topic-button';
         node.title = t().openTopic(topic.title, topic.pages.length);
         node.innerHTML = icon(topic.pages.some(page => page.background) ? 'pdf' : 'blank') + `<span>${escapeHtml(topic.title)}</span><small>${topic.pages.length}</small>`;
         if (topic.pages.some(page => page.id === current?.id))
             node.setAttribute('aria-current', 'page');
         node.addEventListener('click', () => choosePage(topic.pages[0]!));
         root.append(node);
+    };
+    for (const {folder, topics} of topicGroups(notebook)) {
+        // Empty folders are the lecturer's preparation and tell readers nothing.
+        if (folder && !topics.length) continue;
+        if (folder) {
+            const node = document.createElement('button'), open = !collapsedFolders.has(folder.id);
+            node.type = 'button';
+            node.className = 'folder-button';
+            node.title = t().folderButton(folder.title, topics.length);
+            node.setAttribute('aria-expanded', String(open));
+            node.innerHTML = icon('folder') + `<span>${escapeHtml(folder.title)}</span><small>${topics.length}</small>`;
+            node.addEventListener('click', () => { if (open) collapsedFolders.add(folder.id); else collapsedFolders.delete(folder.id); drawer(); });
+            root.append(node);
+            if (!open) continue;
+        }
+        topics.forEach(topicNode);
     }
 }
 function dialog(title: string): HTMLDialogElement { const dialog = element<HTMLDialogElement>('viewer-dialog'); dialog.replaceChildren(); const header = document.createElement('header'), heading = document.createElement('h2'); heading.textContent = title; header.append(heading, button(t().close, 'close', () => dialog.close())); dialog.append(header); return dialog; }

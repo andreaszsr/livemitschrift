@@ -85,6 +85,12 @@ system does not support collaborative editing.
     preferences: never synchronized, published, backed up or exported.
 - **Storage.** SQLite holds notebooks, topics and pages, including pages that
   grow downward as the lecturer writes.
+  - Folders: one level, listed before the topics without a folder. They live in a
+    `folders` table, topics point to them (`topics.folder_id`, schema version 3,
+    migrated additively; release 0.6 cannot open a migrated database). The topic
+    order stays one list per notebook. Which folders are closed is a local
+    preference. Deleting a folder deletes its topics in the same transaction.
+    Notebooks without folders keep their JSON form and their backup version (1 or 2).
   - Supported operations: whole-stroke erasing, undo/redo, lasso move,
     copy/cut/paste.
   - Local copies of imported PDFs.

@@ -184,6 +184,24 @@ const de = {
     deleteNotebookHint: 'Dieses Notizbuch mit allen Themen löschen.',
     notebooks: 'Notizbücher',
     topicsOf: (notebook: string) => `Themen · ${notebook}`,
+    newFolder: 'Neuer Ordner',
+    newFolderHint: 'Einen Ordner anlegen, um Themen zu gruppieren. Themen lassen sich hineinziehen oder per Rechtsklick verschieben.',
+    folderButton: (folder: string, topics: number) => `Ordner „${folder}“ auf- oder zuklappen: ${topics} ${topics === 1 ? 'Thema' : 'Themen'}. Rechtsklick zeigt weitere Aktionen.`,
+    renameFolder: 'Ordner umbenennen',
+    moveTopicMenu: 'Verschieben …',
+    moveTopicTitle: (topic: string) => `„${topic}“ verschieben`,
+    moveTopicTo: (folder: string) => `Das Thema in den Ordner „${folder}“ verschieben.`,
+    topLevel: 'Oberste Ebene',
+    moveToTopLevel: 'Das Thema aus dem Ordner auf die oberste Ebene holen.',
+    moveFolderUp: 'Nach oben',
+    moveFolderDown: 'Nach unten',
+    deleteFolderHint: 'Diesen Ordner mit allen Themen darin löschen.',
+    deleteFolderTitle: (folder: string) => `Ordner „${folder}“ löschen?`,
+    deleteFolderText: (topics: number, pages: number) => topics === 0 ? 'Der Ordner ist leer.'
+        : `${topics === 1 ? 'Das Thema' : `Alle ${topics} Themen`} in diesem Ordner mit ${pages === 1 ? 'einer Seite' : `zusammen ${pages} Seiten`} und der Handschrift darauf ${topics === 1 ? 'wird' : 'werden'} ebenfalls gelöscht. Das lässt sich nicht rückgängig machen. Themen, die bleiben sollen, vorher auf die oberste Ebene verschieben.`,
+    deleteFolderShared: ' Auf dem Server verschwinden sie beim nächsten Abgleich ebenfalls.',
+    folderHoldsAllTopics: 'Der Ordner enthält alle Themen des Notizbuchs. Ein Notizbuch braucht mindestens ein Thema; bitte zuerst eines auf die oberste Ebene verschieben.',
+    folderLimit: (limit: number) => `Ein Notizbuch kann höchstens ${limit} Ordner haben.`,
     save: 'Speichern',
     newTopic: 'Neues Thema',
     newTopicHint: 'Ein neues Thema mit einer leeren Schreibseite im aktuellen Notizbuch anlegen.',
@@ -594,6 +612,24 @@ const en: typeof de = {
     deleteNotebookHint: 'Delete this notebook with all topics.',
     notebooks: 'Notebooks',
     topicsOf: notebook => `Topics · ${notebook}`,
+    newFolder: 'New folder',
+    newFolderHint: 'Create a folder to group topics. Drag topics into it or move them with a right-click.',
+    folderButton: (folder, topics) => `Expand or collapse folder “${folder}”: ${topics} ${topics === 1 ? 'topic' : 'topics'}. Right-click for more actions.`,
+    renameFolder: 'Rename folder',
+    moveTopicMenu: 'Move …',
+    moveTopicTitle: topic => `Move “${topic}”`,
+    moveTopicTo: folder => `Move the topic into folder “${folder}”.`,
+    topLevel: 'Top level',
+    moveToTopLevel: 'Take the topic out of its folder to the top level.',
+    moveFolderUp: 'Move up',
+    moveFolderDown: 'Move down',
+    deleteFolderHint: 'Delete this folder with all topics in it.',
+    deleteFolderTitle: folder => `Delete folder “${folder}”?`,
+    deleteFolderText: (topics, pages) => topics === 0 ? 'The folder is empty.'
+        : `${topics === 1 ? 'The topic' : `All ${topics} topics`} in this folder with ${pages === 1 ? 'one page' : `${pages} pages in total`} and the handwriting on ${pages === 1 ? 'it' : 'them'} will be deleted too. This cannot be undone. Move topics you want to keep to the top level first.`,
+    deleteFolderShared: ' They also disappear from the server at the next synchronization.',
+    folderHoldsAllTopics: 'The folder holds all topics of the notebook. A notebook needs at least one topic; please move one to the top level first.',
+    folderLimit: limit => `A notebook can have at most ${limit} folders.`,
     save: 'Save',
     newTopic: 'New topic',
     newTopicHint: 'Create a new topic with a blank writing page in the current notebook.',
@@ -868,6 +904,8 @@ export function errorText(error: unknown): string {
     case 'page-texts': return messages.textLimit(number);
     case 'page-images': return messages.imageLimit(number);
     case 'last-notebook': return messages.lastNotebook;
+    case 'last-topic': return messages.folderHoldsAllTopics;
+    case 'folders': return messages.folderLimit(number);
     default: return value;
     }
 }

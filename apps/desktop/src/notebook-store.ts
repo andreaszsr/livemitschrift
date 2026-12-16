@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Notebook, PageEdit, PdfBackground } from "@livemitschrift/core";
+import type { Notebook, PageEdit, PdfBackground, TopicArrangement } from "@livemitschrift/core";
 export interface Library {
     notebooks: {
         id: string;
@@ -22,6 +22,10 @@ export const setPreference = (key: string, value: string): Promise<void> => invo
 
 export const renameItem = (notebookId:string,itemId:string,title:string):Promise<void> => invoke('rename_item',{notebookId,itemId,title});
 export const reorderItems = (notebookId:string|null,ids:string[]):Promise<void> => invoke('reorder_items',{notebookId,ids});
+export const createFolder = (notebookId:string,title:string):Promise<string> => invoke('create_folder',{notebookId,title});
+/** Deletes the folder and every topic in it. */
+export const deleteFolder = (notebookId:string,folderId:string):Promise<void> => invoke('delete_folder',{notebookId,folderId});
+export const arrangeTopics = (notebookId:string,arrangement:TopicArrangement):Promise<void> => invoke('arrange_topics',{notebookId,...arrangement});
 export const deleteTopic = (notebookId:string,topicId:string):Promise<void> => invoke('delete_topic',{notebookId,topicId});
 export const deleteNotebook = (notebookId:string):Promise<void> => invoke('delete_notebook',{notebookId});
 export const syncStatus = (notebookId:string):Promise<{sequence:number;head:string;firstPending:number|null}> => invoke('sync_status',{notebookId});

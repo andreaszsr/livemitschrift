@@ -25,8 +25,8 @@ or browse on their own, and they need no account or app.
 
 ### Desktop app (macOS, Apple Silicon)
 
-- **Notebooks.** Notebooks contain topics, and topics contain pages. Pages grow
-  downward as you write.
+- **Notebooks.** Notebooks contain topics, and topics contain pages. Folders can
+  group topics. Pages grow downward as you write.
 - **PDF import.** Multi-page PDFs up to 50 MB each.
 - **Pen input.** Native AppKit tablet input with pressure, smoothed strokes,
   mouse fallback and pinch zoom with a zoom lock.
@@ -61,7 +61,8 @@ or browse on their own, and they need no account or app.
   grip opens the bar menu (dock, float, reset, customize). A floating bar turns
   vertical at the left or right window edge.
 - **Organizing.** Notebooks and topics can be renamed and deleted, also by
-  right-click. Topics are reordered by dragging.
+  right-click. Topics are reordered by dragging, also into and out of folders.
+  Deleting a folder deletes its topics, after asking.
 - **Export and backup.** PDF export of a topic into a remembered folder per
   notebook (for example a Nextcloud folder), named `YYYY-MM-DD_topic_notebook`
   by default so files sort by date. The page range defaults to the
@@ -169,7 +170,8 @@ Plain HTTP is accepted only on loopback. Remote servers require HTTPS.
   Keyboard shortcuts: P pen, E eraser, H highlighter, S lasso, T text, L laser,
   F fullscreen.
 - **Notebooks.** The drawer button opens notebooks and topics. New topics
-  (blank or from a PDF) are created at the bottom of the drawer. The app
+  (blank or from a PDF) and folders are created at the bottom of the drawer.
+  Right-click a topic to move it into a folder or back to the top level. The app
   reopens where you left off; notebooks and topics continue on the page viewed
   last.
 - **Lecture tools.** The panel button opens zoom, sharing, QR

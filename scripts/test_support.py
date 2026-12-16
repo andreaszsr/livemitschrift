@@ -60,8 +60,8 @@ def seed_database(path):
     with sqlite3.connect(path) as db:
         db.executescript((ROOT/'apps/desktop/src-tauri/src/schema.sql').read_text())
         db.execute("INSERT INTO documents(id,title,secret,sync_head) VALUES('local-document','Meine Notizen',?,?)",('7'*64,'a'*64))
-        db.execute("INSERT INTO topics VALUES('local-topic','local-document','Mitschrift',0)")
+        db.execute("INSERT INTO topics(id,document_id,title,position) VALUES('local-topic','local-document','Mitschrift',0)")
         db.execute("INSERT INTO pages(id,document_id,width,height,topic_id,next_order) VALUES('local-page','local-document',1200,1600,'local-topic',1)")
         db.execute("INSERT INTO strokes VALUES('seed-ink','local-page',0,?)",(json.dumps(stroke),))
-        db.execute('PRAGMA user_version=1')  # a release 0.2 database; the app migrates it to 2
+        db.execute('PRAGMA user_version=1')  # a release 0.2 database; the app migrates it to the current version
     return stroke

@@ -1,5 +1,5 @@
 //! Portable, versioned ZIP backups. Import always creates a separate notebook.
-use super::notebooks::{identity, new_id, random_hex, title, validate_image, validate_notebook_background, validate_text, MAX_PAGE_IMAGES, MAX_PAGE_TEXTS};
+use super::notebooks::{identity, new_id, random_hex, title, validate_image, validate_notebook_background, validate_text, MAX_FOLDERS, MAX_PAGE_IMAGES, MAX_PAGE_TEXTS};
 use super::*;
 use std::{
     collections::HashSet,
@@ -18,6 +18,8 @@ pub const MAX_ARCHIVE: u64 = MAX_MANIFEST + MAX_NOTEBOOK_PDF_BYTES as u64 + MAX_
 /// Version 1 has no images or text boxes; it is still written for notebooks
 /// without them, so such backups stay readable by older releases.
 const VERSION_WITH_OBJECTS: u32 = 2;
+/// Written only for notebooks with folders (release 0.7).
+const VERSION_WITH_FOLDERS: u32 = 3;
 
 /// Content-addressed resources referenced by a notebook, and whether it has text boxes.
 struct Assets { pdfs: HashSet<String>, images: HashSet<String>, texts: bool }
@@ -40,8 +42,21 @@ fn validate(notebook: &Notebook) -> StorageResult<Assets> {
     if notebook.topics.is_empty() || notebook.topics.len() > 1000 {
         return Err("Invalid backup topic count.".into());
     }
+    let mut folders = HashSet::new();
+    if notebook.folders.len() > MAX_FOLDERS {
+        return Err("Invalid backup folder count.".into());
+    }
+    for folder in &notebook.folders {
+        title(&folder.title)?;
+        if !identity(&folder.id) || !folders.insert(&folder.id) {
+            return Err("Invalid backup folder identity.".into());
+        }
+    }
     for topic in &notebook.topics {
         title(&topic.title)?;
+        if topic.folder.as_ref().is_some_and(|folder| !folders.contains(folder)) {
+            return Err("Unknown backup folder.".into());
+        }
         if !identity(&topic.id) || !ids.insert(topic.id.clone()) || topic.pages.is_empty() {
             return Err("Invalid backup topic identity/pages.".into());
         }
@@ -122,7 +137,7 @@ impl Database {
         let assets = validate(&notebook)?;
         let manifest = serde_json::to_vec(&Manifest {
             format: "LiveMitschrift".into(),
-            version: if assets.images.is_empty() && !assets.texts { 1 } else { VERSION_WITH_OBJECTS },
+            version: if !notebook.folders.is_empty() { VERSION_WITH_FOLDERS } else if assets.images.is_empty() && !assets.texts { 1 } else { VERSION_WITH_OBJECTS },
             notebook,
         })?;
         if manifest.len() as u64 > MAX_MANIFEST {
@@ -190,12 +205,15 @@ impl Database {
             version,
             mut notebook,
         } = serde_json::from_slice(&data)?;
-        if format != "LiveMitschrift" || !(1..=VERSION_WITH_OBJECTS).contains(&version) {
+        if format != "LiveMitschrift" || !(1..=VERSION_WITH_FOLDERS).contains(&version) {
             return Err("Unsupported LiveMitschrift backup version.".into());
         }
         let Assets { pdfs: assets, images, texts } = validate(&notebook)?;
         if version == 1 && (!images.is_empty() || texts) {
             return Err("Backup version 1 cannot contain images or text boxes.".into());
+        }
+        if version < VERSION_WITH_FOLDERS && !notebook.folders.is_empty() {
+            return Err("This backup version cannot contain folders.".into());
         }
         let expected: HashSet<_> = std::iter::once("notebook.json".to_owned())
             .chain(assets.iter().map(|id| format!("pdf/{id}.pdf")))
@@ -243,11 +261,18 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("INSERT INTO documents(id,title,secret,position) SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM documents",params![notebook.id,notebook.title,random_hex(32)?])?;
+        let mut folder_ids = std::collections::HashMap::new();
+        for (position, folder) in notebook.folders.iter().enumerate() {
+            let id = new_id("folder")?;
+            tx.execute("INSERT INTO folders VALUES(?1,?2,?3,?4)", params![id, notebook.id, folder.title, position as i64])?;
+            folder_ids.insert(folder.id.clone(), id);
+        }
         for (position, topic) in notebook.topics.iter_mut().enumerate() {
             topic.id = new_id("topic")?;
+            topic.folder = topic.folder.as_ref().map(|folder| folder_ids[folder].clone());
             tx.execute(
-                "INSERT INTO topics VALUES(?1,?2,?3,?4)",
-                params![topic.id, notebook.id, topic.title, position as i64],
+                "INSERT INTO topics(id,document_id,title,position,folder_id) VALUES(?1,?2,?3,?4,?5)",
+                params![topic.id, notebook.id, topic.title, position as i64, topic.folder],
             )?;
             for (position, page) in topic.pages.iter_mut().enumerate() {
                 page.id = new_id("page")?;

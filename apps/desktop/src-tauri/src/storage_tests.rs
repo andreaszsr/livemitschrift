@@ -398,7 +398,8 @@ fn a_release_one_database_migrates_to_images_without_touching_notes_or_outbox() 
     {
         // Build a schema-1 database as release 0.2 left it: no images table.
         let connection = rusqlite::Connection::open(directory.database()).unwrap();
-        let schema = include_str!("schema.sql").lines().filter(|line| !line.contains("images") && !line.contains("texts")).collect::<Vec<_>>().join("\n");
+        let schema = include_str!("schema.sql").lines().filter(|line| !line.contains("images") && !line.contains("texts") && !line.contains("TABLE folders")).collect::<Vec<_>>().join("\n")
+            .replace("folder_id TEXT REFERENCES folders(id),", "");
         connection.execute_batch(&schema).unwrap();
         connection.execute("INSERT INTO documents(id,title,secret,sequence,sync_head) VALUES(?1,'Alt',?2,3,'head')", params![DOCUMENT_ID, "7".repeat(64)]).unwrap();
         connection.execute("INSERT INTO topics VALUES('local-topic',?1,'Mitschrift',0)", [DOCUMENT_ID]).unwrap();
@@ -409,7 +410,8 @@ fn a_release_one_database_migrates_to_images_without_touching_notes_or_outbox() 
         connection.pragma_update(None, "user_version", 1).unwrap();
     }
     let mut db = Database::open(&directory.database()).unwrap();
-    assert_eq!(db.connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), 2);
+    assert_eq!(db.connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), SCHEMA_VERSION);
+    assert_eq!(db.notebook(DOCUMENT_ID).unwrap().notebook.topics[0].folder, None);
     let page = &db.notebook(DOCUMENT_ID).unwrap().notebook.topics[0].pages[0];
     assert_eq!(page.strokes.len(), 1);
     assert!(page.images.is_empty());
@@ -532,4 +534,61 @@ fn text_box_edits_are_validated_stored_idempotently_and_backed_up() {
     let restored = db.notebook(&copy).unwrap().notebook.topics[0].pages[0].texts.clone();
     assert_eq!(restored.len(), 1);
     assert_eq!(PageText { id: "note".into(), ..restored[0].clone() }, text_box("note", "Neu", 0));
+}
+
+#[test]
+fn folders_arrange_topics_atomically_and_are_synchronized() {
+    let directory = TestDirectory::new();
+    let mut db = Database::open(&directory.database()).unwrap();
+    let place = |id: &str, folder: Option<&str>| TopicPlace { id: id.into(), folder: folder.map(Into::into) };
+    let second = db.create_topic(DOCUMENT_ID, "Zweites", &[]).unwrap();
+    let before = db.outgoing_changes(DOCUMENT_ID, 0).unwrap().remove(0).change;
+    assert!(before["notebook"].get("folders").is_none() && before["notebook"]["topics"][0].get("folder").is_none(), "old servers accept notebooks without folders");
+    let (one, two) = (db.create_folder(DOCUMENT_ID, "Teil 1").unwrap(), db.create_folder(DOCUMENT_ID, "Teil 2").unwrap());
+    assert!(db.create_folder(DOCUMENT_ID, "  ").is_err());
+    db.rename_item(DOCUMENT_ID, &one, "Grundlagen").unwrap();
+
+    let sequence = db.sync_status(DOCUMENT_ID).unwrap().sequence;
+    for (folders, topics) in [
+        (vec![one.clone()], vec![place("local-topic", None), place(&second, None)]),
+        (vec![one.clone(), two.clone()], vec![place("local-topic", None)]),
+        (vec![one.clone(), two.clone()], vec![place("local-topic", None), place(&second, Some("unknown"))]),
+        (vec![one.clone(), one.clone()], vec![place("local-topic", None), place(&second, None)]),
+    ] { assert!(db.arrange_topics(DOCUMENT_ID, &folders, &topics).is_err()); }
+    assert_eq!(db.sync_status(DOCUMENT_ID).unwrap().sequence, sequence, "rejected arrangements change nothing");
+
+    db.arrange_topics(DOCUMENT_ID, &[two.clone(), one.clone()], &[place(&second, Some(&one)), place("local-topic", None)]).unwrap();
+    let notebook = db.notebook(DOCUMENT_ID).unwrap().notebook;
+    assert_eq!(notebook.folders, vec![Folder { id: two.clone(), title: "Teil 2".into() }, Folder { id: one.clone(), title: "Grundlagen".into() }]);
+    assert_eq!(notebook.topics.iter().map(|topic| (topic.id.as_str(), topic.folder.as_deref())).collect::<Vec<_>>(), vec![(second.as_str(), Some(one.as_str())), ("local-topic", None)]);
+    let change = db.outgoing_changes(DOCUMENT_ID, sequence).unwrap().remove(0).change;
+    assert_eq!(change["notebook"]["folders"][1]["title"], "Grundlagen");
+    assert_eq!(change["notebook"]["topics"][0]["folder"], one.as_str());
+
+    let backup = db.backup_notebook(DOCUMENT_ID).unwrap();
+    let copy = db.restore_notebook(&backup).unwrap();
+    let restored = db.notebook(&copy).unwrap().notebook;
+    assert_eq!(restored.folders.iter().map(|folder| folder.title.as_str()).collect::<Vec<_>>(), vec!["Teil 2", "Grundlagen"]);
+    assert_eq!(restored.topics[0].folder.as_ref(), Some(&restored.folders[1].id));
+    assert_ne!(restored.folders[1].id, one);
+    db.delete_notebook(&copy).unwrap();
+}
+
+#[test]
+fn deleting_a_folder_deletes_its_topics_but_never_the_last_one() {
+    let directory = TestDirectory::new();
+    let mut db = Database::open(&directory.database()).unwrap();
+    let folder = db.create_folder(DOCUMENT_ID, "Teil 1").unwrap();
+    let inside = || vec![TopicPlace { id: "local-topic".into(), folder: Some(folder.clone()) }];
+    db.arrange_topics(DOCUMENT_ID, std::slice::from_ref(&folder), &inside()).unwrap();
+    assert_eq!(db.delete_folder(DOCUMENT_ID, &folder).unwrap_err().to_string(), "LM:last-topic");
+    let kept = db.create_topic(DOCUMENT_ID, "Bleibt", &[]).unwrap();
+    let mut ink = stroke("folder-ink"); ink.order = Some(0);
+    db.edit_page(&PageEdit { insert_images: vec![], remove_images: vec![], insert_texts: vec![], remove_texts: vec![], id: "folder-edit".into(), page_id: PAGE_ID.into(), insert: vec![ink], remove: vec![], height: 1600.0 }).unwrap();
+    db.delete_folder(DOCUMENT_ID, &folder).unwrap();
+    let notebook = db.notebook(DOCUMENT_ID).unwrap().notebook;
+    assert!(notebook.folders.is_empty());
+    assert_eq!(notebook.topics.iter().map(|topic| topic.id.clone()).collect::<Vec<_>>(), vec![kept]);
+    assert_eq!(db.connection.query_row("SELECT count(*) FROM strokes", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
+    assert!(db.delete_folder(DOCUMENT_ID, &folder).is_err());
 }
