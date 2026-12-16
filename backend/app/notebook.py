@@ -106,6 +106,12 @@ def omit_empty_images(data: dict, *keys: str) -> dict:
     return data
 
 
+class Grid(MessageModel):
+    """Page grid; the spacing is in millimetres on a page of A4 width."""
+    style: Literal["none", "squares", "lines", "dots"]
+    spacing: Literal[4, 5, 8, 10]
+
+
 class Page(MessageModel):
     id: Identity
     title: Title
@@ -115,11 +121,13 @@ class Page(MessageModel):
     strokes: list[Stroke] = Field(max_length=50_000)
     images: list[PageImage] = Field(default_factory=list, max_length=MAX_PAGE_IMAGES)
     texts: list[PageText] = Field(default_factory=list, max_length=MAX_PAGE_TEXTS)
+    # Own grid, else the topic's, else the notebook's; omitted when unset.
+    grid: Grid | None = None
     next_order: int = Field(alias="nextOrder", ge=0, le=9_007_199_254_740_991)
 
     @model_serializer(mode="wrap")
     def omit_images(self, handler):
-        return omit_empty_images(handler(self), "images", "texts")
+        return omit_empty_images(handler(self), "images", "texts", "grid")
 
     @model_validator(mode="after")
     def consistent(self) -> "Page":
@@ -149,10 +157,11 @@ class Topic(MessageModel):
     pages: list[Page] = Field(min_length=1, max_length=1000)
     # Folder of the topic; omitted at the top level.
     folder: Identity | None = None
+    grid: Grid | None = None
 
     @model_serializer(mode="wrap")
-    def omit_folder(self, handler):
-        return omit_empty_images(handler(self), "folder")
+    def omit_unset(self, handler):
+        return omit_empty_images(handler(self), "folder", "grid")
 
 
 class Notebook(MessageModel):
@@ -161,10 +170,11 @@ class Notebook(MessageModel):
     topics: list[Topic] = Field(min_length=1, max_length=1000)
     # One level only. Omitted without folders, so such notebooks keep their JSON form.
     folders: list[Folder] = Field(default_factory=list, max_length=200)
+    grid: Grid | None = None
 
     @model_serializer(mode="wrap")
-    def omit_folders(self, handler):
-        return omit_empty_images(handler(self), "folders")
+    def omit_unset(self, handler):
+        return omit_empty_images(handler(self), "folders", "grid")
 
     @model_validator(mode="after")
     def known_folders(self) -> "Notebook":

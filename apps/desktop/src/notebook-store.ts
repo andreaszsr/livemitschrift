@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Notebook, PageEdit, PdfBackground, TopicArrangement } from "@livemitschrift/core";
+import type { Grid, Notebook, PageEdit, PdfBackground, TopicArrangement } from "@livemitschrift/core";
 export interface Library {
     notebooks: {
         id: string;
@@ -22,6 +22,8 @@ export const setPreference = (key: string, value: string): Promise<void> => invo
 
 export const renameItem = (notebookId:string,itemId:string,title:string):Promise<void> => invoke('rename_item',{notebookId,itemId,title});
 export const reorderItems = (notebookId:string|null,ids:string[]):Promise<void> => invoke('reorder_items',{notebookId,ids});
+/** Grid of the notebook, a topic or a page; null removes it, so the next level applies. */
+export const setGrid = (notebookId:string,itemId:string,grid:Grid|null):Promise<void> => invoke('set_grid',{notebookId,itemId,grid});
 export const createFolder = (notebookId:string,title:string):Promise<string> => invoke('create_folder',{notebookId,title});
 /** Deletes the folder and every topic in it; a notebook left without topics gets a blank one. */
 export const deleteFolder = (notebookId:string,folderId:string):Promise<void> => invoke('delete_folder',{notebookId,folderId});

@@ -1,8 +1,8 @@
-import { folderOf, topicGroups, validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer, notebookPages, pageContentHeight, PAGE_SIZE, ViewportInkRenderer } from '@livemitschrift/core';
-import type { Notebook, NotebookEvent, NotebookSnapshot, NotePage, Topic, ViewPosition } from '@livemitschrift/core';
+import { effectiveGrid, NO_GRID, folderOf, topicGroups, validSyncPage, applyNotebookEvent, findPage, InkDocument, LaserPointer, notebookPages, pageContentHeight, PAGE_SIZE, ViewportInkRenderer } from '@livemitschrift/core';
+import type { Grid, Notebook, NotebookEvent, NotebookSnapshot, NotePage, Topic, ViewPosition } from '@livemitschrift/core';
 import type { ExportNotes } from '@livemitschrift/pdf/export';
 import { NotebookPdfRenderer, PageThumbnails } from '@livemitschrift/pdf';
-import { actionAnchor, button, escapeHtml, icon, ImageLayer, localize, openActionMenu, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
+import { actionAnchor, button, escapeHtml, GridLayer, icon, ImageLayer, localize, openActionMenu, openZoomMenu, TextLayer, Toolbar, ViewportZoom } from '@livemitschrift/ui';
 import { chooseLocale, currentLocale, isLocale, setLocale } from '@livemitschrift/core';
 import type { Locale } from '@livemitschrift/core';
 import { PagedConnection } from './paged-connection.js';
@@ -33,6 +33,8 @@ try {
 catch { /* Storage may be disabled; the viewer still works. */ }
 let notebook: Notebook | null = null, current: NotePage | null = null, position: ViewPosition | null = null, follow = saved.follow !== false, state: ViewerState = 'connecting', ignoreScrollUntil = 0;
 const positions: Record<string, number> = {};
+/** The lecturer's grid is shown until the reader hides it. */
+let gridShown = saved.gridShown !== false;
 let notesHintShown = saved.notesHintShown === true;
 if (saved.positions && typeof saved.positions === 'object')
     for (const [id, y] of Object.entries(saved.positions))
@@ -48,7 +50,7 @@ const privacyUrl = (() => { const value = document.querySelector<HTMLMetaElement
 const sourceUrl = (() => { const value = document.querySelector<HTMLMetaElement>('meta[name=livemitschrift-source]')?.content ?? '';
     try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; } })();
 const fullscreenAvailable = document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function';
-const toolbarDefaults = [...(fullscreenAvailable ? ['fullscreen'] : []), 'note', 'notes', 'export', 'zoom', 'placement'];
+const toolbarDefaults = [...(fullscreenAvailable ? ['fullscreen'] : []), 'note', 'notes', 'export', 'zoom', 'grid', 'placement'];
 // Actions that start in the "…" menu can be pinned too and must survive a reload.
 const toolbar = new Toolbar(element('toolbar'), toolbarDefaults, false, () => { persist(); update(); }, [], [...toolbarDefaults, 'language', 'privacy', 'source']);
 let exportController: AbortController | null = null, exportUrl: string | null = null;
@@ -65,6 +67,10 @@ if (saved.notesActionsAdded !== true && saved.toolbar && typeof saved.toolbar ==
         if (!layout.pinned.includes('notes')) layout.pinned.splice(layout.pinned.indexOf('note') + 1, 0, 'notes');
     }
 }
+if (saved.gridActionAdded !== true && saved.toolbar && typeof saved.toolbar === 'object') {
+    const layout = saved.toolbar as {pinned?: unknown};
+    if (Array.isArray(layout.pinned) && !layout.pinned.includes('grid')) layout.pinned.push('grid');
+}
 if (saved.fullscreenActionAdded !== true && fullscreenAvailable && saved.toolbar && typeof saved.toolbar === 'object') {
     const layout = saved.toolbar as {pinned?: unknown};
     if (Array.isArray(layout.pinned) && !layout.pinned.includes('fullscreen')) layout.pinned.unshift('fullscreen');
@@ -77,6 +83,7 @@ const renderer = new ViewportInkRenderer(element<HTMLCanvasElement>('page'), pap
 async function readPdf(asset: string, page = 1): Promise<Uint8Array> { const response = await retryWhileBusy(() => fetch(`/api/notebook/${identity}/pdf/${asset}/page/${page}`)); if (!response.ok)
     throw new Error(t().pdfUnavailable(response.status)); return new Uint8Array(await response.arrayBuffer()); }
 // Page images load straight from the server, below the ink canvas.
+const gridLayer = new GridLayer(paper);
 const images = new ImageLayer(paper, element('page'), async asset => `/api/notebook/${identity}/image/${asset}`);
 // Text boxes above the ink; their links open in a new tab.
 const texts = new TextLayer(paper);
@@ -111,7 +118,7 @@ const phone = matchMedia('(pointer: coarse) and (max-width: 950px)').matches;
 zoom.configure(phone && saved.phoneZoomDefault !== true ? {value: 'page', locked: false} : saved.zoom);
 toolbar.configure(saved.toolbar);
 function persist(): void { try {
-    localStorage.setItem(storageKey, JSON.stringify({ toolbar: toolbar.preferences, exportActionAdded: true, fullscreenActionAdded: true, notesActionsAdded: true, notesHintShown, phoneZoomDefault: true, follow, pageId: current?.id ?? saved.pageId, positions, zoom: zoom.preferences }));
+    localStorage.setItem(storageKey, JSON.stringify({ toolbar: toolbar.preferences, exportActionAdded: true, fullscreenActionAdded: true, notesActionsAdded: true, gridActionAdded: true, gridShown, notesHintShown, phoneZoomDefault: true, follow, pageId: current?.id ?? saved.pageId, positions, zoom: zoom.preferences }));
 }
 catch { /* Optional per-browser preferences do not gate live viewing. */ } }
 function notice(message: string): void { element('notice-text').textContent = message; element('notice').hidden = false; }
@@ -131,6 +138,7 @@ function display(page: NotePage, y = positions[page.id] ?? 0, subscribe = true):
     viewport.scrollTop = y * paper.getBoundingClientRect().width / page.width;
     renderer.invalidate();
     void pdf.set(page.background).then(() => { element('pdf-status').textContent = page.background ? t().slide(page.background.name, page.background.pageNumber) : t().noBackground; }).catch(error => notice(String(error)));
+    renderGrid();
     images.render(page.images ?? []);
     texts.render(page.texts ?? []);
     notesLayer.render(page);
@@ -138,6 +146,11 @@ function display(page: NotePage, y = positions[page.id] ?? 0, subscribe = true):
     if (!element('drawer').hidden)
         drawer();
 }
+function pageGrid(): Grid {
+    const topic = notebook?.topics.find(topic => topic.pages.some(page => page.id === current?.id));
+    return notebook && current ? effectiveGrid(notebook, topic, current) : NO_GRID;
+}
+function renderGrid(): void { gridLayer.render(gridShown ? pageGrid() : NO_GRID); }
 function followPosition(): void {
     if (!notebook || !position)
         return;
@@ -208,6 +221,7 @@ function update(): void {
         {id: 'notes', label: t().myNotesCount(notes.all.length), description: t().myNotesHint, icon: 'note-list', disabled: !notebook, run: notesDialog},
         {id: 'export', label: t().exportTopic, description: t().exportTopicHint, icon: 'download', disabled: !topic || exportController !== null, run: () => {void exportPdf();}},
         {id: 'zoom', label: t().zoomAction(zoom.modeLabel, zoom.locked), description: t().zoomActionHint, icon: zoom.locked ? 'lock' : 'zoom', run: zoomMenu},
+        {id: 'grid', label: gridShown ? t().gridHide : t().gridShow, description: t().gridHint, icon: 'grid', pressed: gridShown && pageGrid().style !== 'none', disabled: pageGrid().style === 'none', run: () => { gridShown = !gridShown; renderGrid(); update(); persist(); }},
         ...(privacyUrl ? [{id: 'privacy', label: t().privacy, description: t().privacyHint, icon: 'info', run: () => { window.open(privacyUrl, '_blank', 'noopener,noreferrer'); }}] : []),
         ...(sourceUrl ? [{id: 'source', label: t().source, description: t().sourceHint, icon: 'link', run: () => { window.open(sourceUrl, '_blank', 'noopener,noreferrer'); }}] : []),
         {id: 'language', label: t().language(LANGUAGE_NAMES[currentLocale()]), description: t().languageHint, icon: 'language', run: languageMenu},
@@ -294,6 +308,8 @@ async function exportPdf(): Promise<void> {
 async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> {
     if (exportController) return;
     const view = element<HTMLDialogElement>('export-dialog'), link = element<HTMLAnchorElement>('export-download');
+    // As shown on screen: a hidden grid stays out of the PDF.
+    const book = notebook, grid = gridShown && book ? (page: NotePage): Grid => effectiveGrid(book, topic, page) : undefined;
     const controller = new AbortController(); exportController = controller;
     element('export-progress').textContent = t().exportPreparing;
     update();
@@ -316,7 +332,7 @@ async function buildPdf(topic: Topic, noteOptions?: ExportNotes): Promise<void> 
         const bytes = await exportTopicPdf(confirmed, async (asset, page) => {
             controller.signal.throwIfAborted();
             return new Uint8Array(await (await read(`/api/notebook/${identity}/pdf/${asset}/page/${page ?? 1}`)).arrayBuffer());
-        }, {pagewiseAssets: true, notes: noteOptions, readFonts: async () => {
+        }, {pagewiseAssets: true, ...(grid ? {grid} : {}), notes: noteOptions, readFonts: async () => {
             const font = async (name: string) => new Uint8Array(await (await read(`/ui/fonts/${name}`)).arrayBuffer());
             return {sans: await font('LiveMitschriftSans.ttf'), mono: await font('LiveMitschriftMono.ttf')};
         }, readImage: async asset => {

@@ -287,12 +287,14 @@ gains `list --json` and `issue` as the stable interface for automation (see
 [lecturer accounts](#lecturer-accounts)); scripts should use them instead of the
 text output.
 
-Release 0.7 adds folders for topics. Update the server before the desktop app: a
-0.6 server refuses notebooks with folders; they stay local and are transferred
-after the update. Desktop apps 0.6 keep working with a 0.7 server. The desktop app
-migrates its database to schema version 3, which 0.6 refuses to open, so keep a
-backup if you may return to 0.6. A server rollback to 0.6 is only possible while
-no notebook has folders; otherwise restore the backup taken before the update.
+Release 0.7 adds folders for topics and shows the page grid to readers. Update the
+server before the desktop app: a 0.6 server refuses notebooks with folders or
+grids; they stay local and are transferred after the update. Grids set with
+earlier apps were private; the 0.7 app publishes them with shared notebooks.
+Desktop apps 0.6 keep working with a 0.7 server. The desktop app migrates its
+database to schema version 3, which 0.6 refuses to open, so keep a backup if you
+may return to 0.6. A server rollback to 0.6 is only possible while no notebook has
+folders or grids; otherwise restore the backup taken before the update.
 
 Release 0.7 adds the calligraphy pen. Update the server before the desktop app: a
 0.6 server refuses calligraphy strokes; the app then says that the server needs an

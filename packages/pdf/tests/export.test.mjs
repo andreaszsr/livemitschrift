@@ -154,6 +154,29 @@ test('text boxes are real text in the bundled fonts, with link annotations, on t
     assert.ok(fontNames.some(name => name.includes('LiveMitschriftSans')) && fontNames.some(name => name.includes('LiveMitschriftMono')), fontNames.join());
 });
 
+test('the grid is drawn only when requested and continues across slices', async () => {
+    const note = page(); note.strokes = [stroke([[200, 100, .1], [1000, EXPORT_SLICE_HEIGHT + 300, 1]])];
+    const build = async grid => exportTopicPdf({id: 'topic', title: 'Grid', pages: [note]}, async () => { throw Error('Unexpected PDF read'); }, grid ? {grid: () => grid} : {});
+    const content = async bytes => {
+        const {decodePDFRawStream} = await import('pdf-lib'), document = await PDFDocument.load(bytes);
+        return document.getPages().map(target => document.context.lookup(target.node.Contents().get(0)) ).map(stream => Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1'));
+    };
+    const lines = text => (text.match(/ l\n/g) ?? []).length;
+    const none = await content(await build(null)), off = await content(await build({style: 'none', spacing: 5}));
+    assert.deepEqual(off.map(lines), none.map(lines));
+    const squares = await content(await build({style: 'squares', spacing: 5})), dots = await content(await build({style: 'dots', spacing: 5}));
+    assert.equal(squares.length, 2);
+    for (const slice of [0, 1]) {
+        // 210 mm / 5 mm = 43 vertical lines, and one row every 5 mm.
+        const rows = lines(dots[slice]) - lines(none[slice]);
+        assert.ok(rows >= 60 && rows <= 62, String(rows));
+        assert.equal(lines(squares[slice]) - lines(none[slice]), rows + 43);
+        assert.match(dots[slice], /\[0 [\d.]+\] 0 d/);
+    }
+    await writeFile('../../output/pdf/grid-export.pdf', await build({style: 'dots', spacing: 5}));
+    await writeFile('../../output/pdf/grid-squares-export.pdf', await build({style: 'squares', spacing: 5}));
+});
+
 test('calligraphy ink is exported as filled vector shapes across slices',async()=>{
     const {decodePDFRawStream, PDFArray} = await import('pdf-lib');
     const note=page(),wave=Array.from({length:161},(_,step)=>[100+step*6,200+Math.sin(step/5)*30,.6]);

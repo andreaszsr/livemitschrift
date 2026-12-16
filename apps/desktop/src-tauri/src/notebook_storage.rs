@@ -40,6 +40,10 @@ pub struct Library {
 #[derive(Debug, Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct SyncTarget { pub notebook_id:String, pub server:String }
+/// Page grid; the spacing is in millimetres on a page of A4 width.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grid { pub style: String, pub spacing: u32 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotePage {
@@ -50,6 +54,9 @@ pub struct NotePage {
     pub images: Vec<PageImage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<PageText>,
+    /// Own grid, else the topic's, else the notebook's. Omitted when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
     pub next_order: i64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -58,6 +65,8 @@ pub struct Topic {
     /// Omitted at the top level, so topics keep their previous JSON form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Folder { pub id: String, pub title: String }
@@ -70,6 +79,8 @@ pub struct Notebook {
     pub id: String, pub title: String, pub topics: Vec<Topic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<Folder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
 }
 #[derive(Debug, Serialize)]
 pub struct NotebookLoad { pub notebook: Notebook, pub secret: String }
@@ -233,6 +244,50 @@ impl Database {
     }
 }
 
+pub(super) fn validate_grid(grid: &Grid) -> StorageResult<()> {
+    if !["none", "squares", "lines", "dots"].contains(&grid.style.as_str()) || ![4, 5, 8, 10].contains(&grid.spacing) {
+        return Err("Invalid page grid.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn read_grid(data: Option<String>) -> StorageResult<Option<Grid>> {
+    let grid: Option<Grid> = data.map(|data| serde_json::from_str(&data)).transpose()?;
+    if let Some(grid) = &grid { validate_grid(grid)?; }
+    Ok(grid)
+}
+
+/// Until release 0.6 grids were private preferences (`grid:<notebook>`). They become part
+/// of the notebook; the queued structure change publishes them for shared notebooks.
+pub(super) fn adopt_grid_preferences(tx: &rusqlite::Transaction<'_>) -> StorageResult<()> {
+    let books = tx.prepare("SELECT id FROM documents")?.query_map([], |row| row.get(0))?.collect::<Result<Vec<String>, _>>()?;
+    for book in books {
+        let key = format!("grid:{book}");
+        let Some(stored) = tx.query_row("SELECT value FROM preferences WHERE key=?1", [&key], |row| row.get::<_, String>(0)).optional()? else { continue };
+        // Like the app before: invalid parts are dropped, they must not block the start.
+        let stored: serde_json::Value = serde_json::from_str(&stored).unwrap_or_default();
+        let valid = |value: &serde_json::Value| -> Option<String> {
+            let grid = Grid { style: value.get("style")?.as_str()?.into(), spacing: value.get("spacing")?.as_u64()?.try_into().ok()? };
+            validate_grid(&grid).ok()?;
+            serde_json::to_string(&grid).ok()
+        };
+        let mut changed = 0;
+        if let Some(grid) = stored.get("default").filter(|grid| grid.get("style").is_some_and(|style| style != "none")).and_then(valid) {
+            changed += tx.execute("UPDATE documents SET grid=?1 WHERE id=?2", params![grid, book])?;
+        }
+        for table in ["topics", "pages"] {
+            for (id, grid) in stored.get(table).and_then(|entries| entries.as_object()).into_iter().flatten() {
+                if let Some(grid) = valid(grid) {
+                    changed += tx.execute(&format!("UPDATE {table} SET grid=?1 WHERE id=?2 AND document_id=?3"), params![grid, id, book])?;
+                }
+            }
+        }
+        tx.execute("DELETE FROM preferences WHERE key=?1", [&key])?;
+        if changed > 0 { super::sync::queue_structure(tx, &book)?; }
+    }
+    Ok(())
+}
+
 pub(super) fn validate_image(image:&PageImage,page:&PageSize)->StorageResult<()>{
     let finite=[image.x,image.y,image.width,image.height].iter().all(|v|v.is_finite());
     // A thousandth of a unit absorbs rounding at the page edge, as in packages/core.
@@ -261,20 +316,20 @@ pub(super) fn validate_notebook_background(pdf:&PdfBackground)->StorageResult<()
 }
 
 pub(super) fn read_notebook(connection: &Connection, id: &str) -> StorageResult<NotebookLoad> {
-    let (title, secret): (String, String) = connection.query_row("SELECT title,secret FROM documents WHERE id=?1", [id], |row| Ok((row.get(0)?,row.get(1)?)))?;
+    let (title, secret, grid): (String, String, Option<String>) = connection.query_row("SELECT title,secret,grid FROM documents WHERE id=?1", [id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
     let folders = read_folders(connection, id)?;
-    let topics: Vec<(String,String,Option<String>)> = connection.prepare("SELECT id,title,folder_id FROM topics WHERE document_id=?1 ORDER BY position")?
-        .query_map([id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<_, _>>()?;
+    let topics: Vec<(String,String,Option<String>,Option<String>)> = connection.prepare("SELECT id,title,folder_id,grid FROM topics WHERE document_id=?1 ORDER BY position")?
+        .query_map([id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?.collect::<Result<_, _>>()?;
     let mut loaded = Vec::new();
-    for (topic_id,title,folder) in topics {
+    for (topic_id,title,folder,grid) in topics {
         let ids = connection.prepare("SELECT id FROM pages WHERE topic_id=?1 ORDER BY position")?
             .query_map([&topic_id], |row| row.get(0))?.collect::<Result<Vec<String>, _>>()?;
         let pages = ids.iter().map(|id| read_page(connection, id)).collect::<StorageResult<Vec<_>>>()?;
         if pages.is_empty() { return Err("Stored topic has no pages.".into()); }
-        loaded.push(Topic { id: topic_id, title, pages, folder });
+        loaded.push(Topic { id: topic_id, title, pages, folder, grid: read_grid(grid)? });
     }
     if loaded.is_empty() { return Err("Stored notebook has no topics.".into()); }
-    Ok(NotebookLoad { notebook: Notebook { id: id.into(), title, topics: loaded, folders }, secret })
+    Ok(NotebookLoad { notebook: Notebook { id: id.into(), title, topics: loaded, folders, grid: read_grid(grid)? }, secret })
 }
 
 pub(super) fn read_folders(connection: &Connection, id: &str) -> StorageResult<Vec<Folder>> {
@@ -283,8 +338,8 @@ pub(super) fn read_folders(connection: &Connection, id: &str) -> StorageResult<V
 }
 
 fn read_page(connection: &Connection, id: &str) -> StorageResult<NotePage> {
-    let (title,width,height,background,next_order): (String,f64,f64,Option<String>,i64) = connection.query_row(
-        "SELECT title,width,height,background,next_order FROM pages WHERE id=?1", [id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
+    let (title,width,height,background,next_order,grid): (String,f64,f64,Option<String>,i64,Option<String>) = connection.query_row(
+        "SELECT title,width,height,background,next_order,grid FROM pages WHERE id=?1", [id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)))?;
     if width != 1200.0 || !height.is_finite() || height <= 0.0 || height > MAX_PAGE_HEIGHT { return Err("Invalid stored page extent.".into()); }
     let rows = connection.prepare("SELECT id,position,data FROM strokes WHERE page_id=?1 ORDER BY position")?
         .query_map([id], |row| Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
@@ -315,5 +370,5 @@ fn read_page(connection: &Connection, id: &str) -> StorageResult<NotePage> {
     }
     let background: Option<PdfBackground> = background.map(|data| serde_json::from_str(&data)).transpose()?;
     if let Some(pdf)=&background { validate_notebook_background(pdf)?; }
-    Ok(NotePage {id:id.into(),title,width,height,background,strokes,images,texts,next_order:next})
+    Ok(NotePage {id:id.into(),title,width,height,background,strokes,images,texts,grid:read_grid(grid)?,next_order:next})
 }

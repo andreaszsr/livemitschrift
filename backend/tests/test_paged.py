@@ -403,3 +403,34 @@ def test_invalid_folders_are_rejected(break_it):
     break_it(state['notebook'])
     with pytest.raises(ValueError):
         Snapshot.model_validate(state)
+
+
+def test_grids_reach_readers_and_survive_page_edits(tmp_path):
+    squares, off = {'style': 'squares', 'spacing': 5}, {'style': 'none', 'spacing': 5}
+    with TestClient(create_app(tmp_path)) as client, connect(client, '/ws/sync/v2/publish') as writer:
+        assert hello(writer)['recover']
+        recover(writer)
+        with connect(client, f'/ws/notebook/v2/view/{IDENTITY}') as viewer:
+            plain = viewer.receive_json()['notebook']
+            assert 'grid' not in plain and 'grid' not in plain['topics'][0] and 'grid' not in plain['topics'][0]['pages'][0]
+            viewer.receive_json()
+            book = metadata(snapshot())['notebook']
+            book['grid'], book['topics'][0]['pages'][0]['grid'] = squares, off
+            writer.send_json({'type': 'commit', 'sequence': 1, 'head': NEXT, 'change': {'type': 'structure', 'notebook': book}})
+            assert writer.receive_json() == {'type': 'ack', 'sequence': 1}
+            changed = viewer.receive_json()['notebook']
+            assert changed['grid'] == squares and changed['topics'][0]['pages'][0]['grid'] == off
+            page = book['topics'][0]['pages'][0]
+            edit = {'id': 'edit-grid', 'pageId': page['id'], 'insert': [], 'remove': [], 'height': page['height'] + 100}
+            writer.send_json({'type': 'commit', 'sequence': 2, 'head': 'e' * 64, 'change': {'type': 'edit', 'edit': edit}})
+            assert writer.receive_json() == {'type': 'ack', 'sequence': 2}
+    stored = PageStore(tmp_path).structure(IDENTITY)['notebook']
+    assert stored['grid'] == squares and stored['topics'][0]['pages'][0]['grid'] == off
+
+
+@pytest.mark.parametrize('grid', [{'style': 'hex', 'spacing': 5}, {'style': 'lines', 'spacing': 7}, {'style': 'lines'}])
+def test_invalid_grids_are_rejected(grid):
+    state = snapshot()
+    state['notebook']['topics'][0]['grid'] = grid
+    with pytest.raises(ValueError):
+        Snapshot.model_validate(state)

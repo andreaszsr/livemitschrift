@@ -1,5 +1,5 @@
 //! Typed IPC for the teaching workflow; all database work stays off the UI loop.
-use crate::{persistence::{self, Lifecycle, PersistenceState}, storage::{Library, NotebookLoad, PageEdit, PdfBackground}};
+use crate::{persistence::{self, Lifecycle, PersistenceState}, storage::{Grid, Library, NotebookLoad, PageEdit, PdfBackground}};
 use tauri::{AppHandle, State};
 
 #[tauri::command]
@@ -44,6 +44,10 @@ pub async fn reorder_items(state:State<'_,PersistenceState>,notebook_id:Option<S
 #[tauri::command]
 pub async fn delete_topics(state:State<'_,PersistenceState>,notebook_id:String,topic_ids:Vec<String>)->Result<(),String>{
     persistence::with_database(state.0.clone(),move|db|db.delete_topics(&notebook_id,&topic_ids)).await
+}
+#[tauri::command]
+pub async fn set_grid(state:State<'_,PersistenceState>,notebook_id:String,item_id:String,grid:Option<Grid>)->Result<(),String>{
+    persistence::with_database(state.0.clone(),move|db|db.set_grid(&notebook_id,&item_id,grid.as_ref())).await
 }
 #[tauri::command]
 pub async fn create_folder(state:State<'_,PersistenceState>,notebook_id:String,title:String)->Result<String,String>{

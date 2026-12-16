@@ -1,5 +1,5 @@
 //! A sequence and outgoing change commit in the same transaction as local data.
-use super::notebooks::{insert_first_topic, new_id, random_hex, read_folders, title, TopicPlace, MAX_FOLDERS};
+use super::notebooks::{insert_first_topic, new_id, random_hex, read_folders, title, validate_grid, Grid, TopicPlace, MAX_FOLDERS};
 use super::*;
 use serde_json::{json, Value};
 
@@ -51,26 +51,30 @@ pub struct SyncStatus {
 
 /// Read only metadata. A rename must not duplicate all ink in the durable outbox.
 fn structure(db: &Connection, id: &str) -> StorageResult<Value> {
-    let name: String = db.query_row("SELECT title FROM documents WHERE id=?1", [id], |r| {
-        r.get(0)
-    })?;
+    let (name, grid): (String, Option<String>) = db.query_row("SELECT title,grid FROM documents WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // Unset grids and folders are omitted, so older servers still accept such notebooks.
+    let set_grid = |value: &mut Value, grid: Option<String>| -> StorageResult<()> {
+        if let Some(grid) = grid { value["grid"] = serde_json::from_str(&grid)?; }
+        Ok(())
+    };
     let topics = db
-        .prepare("SELECT id,title,folder_id FROM topics WHERE document_id=?1 ORDER BY position")?
+        .prepare("SELECT id,title,folder_id,grid FROM topics WHERE document_id=?1 ORDER BY position")?
         .query_map([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut result = Vec::new();
-    for (topic, title, folder) in topics {
-        let pages=db.prepare("SELECT id,title,width,height,background,next_order FROM pages WHERE topic_id=?1 ORDER BY position")?
-            .query_map([&topic],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?)))?.collect::<Result<Vec<_>,_>>()?;
-        let pages=pages.into_iter().map(|(id,title,width,height,background,next)|Ok(json!({"id":id,"title":title,"width":width,"height":height,"background":background.map(|v|serde_json::from_str::<Value>(&v)).transpose()?,"nextOrder":next,"strokes":[]}))).collect::<StorageResult<Vec<_>>>()?;
+    for (topic, title, folder, grid) in topics {
+        let pages=db.prepare("SELECT id,title,width,height,background,next_order,grid FROM pages WHERE topic_id=?1 ORDER BY position")?
+            .query_map([&topic],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,f64>(2)?,r.get::<_,f64>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,i64>(5)?,r.get::<_,Option<String>>(6)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let pages=pages.into_iter().map(|(id,title,width,height,background,next,grid)|{let mut page=json!({"id":id,"title":title,"width":width,"height":height,"background":background.map(|v|serde_json::from_str::<Value>(&v)).transpose()?,"nextOrder":next,"strokes":[]});set_grid(&mut page,grid)?;Ok(page)}).collect::<StorageResult<Vec<_>>>()?;
         let mut value = json!({"id":topic,"title":title,"pages":pages});
         if let Some(folder) = folder { value["folder"] = folder.into(); }
+        set_grid(&mut value, grid)?;
         result.push(value);
     }
-    // Notebooks without folders keep their form, so older servers still accept them.
     let mut notebook = json!({"id":id,"title":name,"topics":result});
+    set_grid(&mut notebook, grid)?;
     let folders = read_folders(db, id)?;
     if !folders.is_empty() { notebook["folders"] = serde_json::to_value(folders)?; }
     Ok(notebook)
@@ -187,6 +191,24 @@ impl Database {
         queue_structure(&tx, book)?;
         tx.commit()?;
         self.prune_pdfs();
+        Ok(())
+    }
+    /// Set or clear the grid of the notebook, one topic or one page.
+    pub fn set_grid(&mut self, book: &str, item: &str, grid: Option<&Grid>) -> StorageResult<()> {
+        if let Some(grid) = grid { validate_grid(grid)?; }
+        let data = grid.map(serde_json::to_string).transpose()?;
+        let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = if item == book {
+            tx.execute("UPDATE documents SET grid=?1 WHERE id=?2", params![data, book])?
+        } else {
+            tx.execute("UPDATE topics SET grid=?1 WHERE id=?2 AND document_id=?3", params![data, item, book])?
+                + tx.execute("UPDATE pages SET grid=?1 WHERE id=?2 AND document_id=?3", params![data, item, book])?
+        };
+        if changed != 1 {
+            return Err("Unknown notebook, topic or page.".into());
+        }
+        queue_structure(&tx, book)?;
+        tx.commit()?;
         Ok(())
     }
     pub fn create_folder(&mut self, book: &str, name: &str) -> StorageResult<String> {
