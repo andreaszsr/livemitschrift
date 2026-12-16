@@ -13,6 +13,7 @@ export * from "./paged.js";
 export * from "./laser.js";
 export * from "./folders.js";
 export * from "./grid.js";
+export * from "./nib.js";
 export * from "./selection.js";
 export * from "./straight-line.js";
 export * from "./shapes.js";

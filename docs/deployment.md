@@ -296,6 +296,12 @@ database to schema version 3, which 0.6 refuses to open, so keep a backup if you
 may return to 0.6. A server rollback to 0.6 is only possible while no notebook has
 folders or grids; otherwise restore the backup taken before the update.
 
+Release 0.7 adds the calligraphy pen. Update the server before the desktop app: a
+0.6 server refuses calligraphy strokes; the app then says that the server needs an
+update, keeps them locally and transfers them afterwards. Desktop apps 0.6 keep
+working. A rollback to 0.6 is only possible while no notebook holds calligraphy
+strokes; otherwise restore the backup taken before the update.
+
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
 matching snapshot. Keep the publisher key stable across updates. To rotate it,
@@ -322,7 +328,9 @@ of the readers, WebSockets and active responses, so it cannot shut out all other
 lower it where clients have their own addresses. Students behind one campus NAT share the per-IP limits,
 so `deploy/compose.yaml` raises the readers to 200 and the WebSockets to 240
 (`MAX_READERS`, `MAX_CONNECTIONS` in `.env`): one address may then hold 150 readers,
-measured locally at about 80 MB backend memory. Run the 50-reader test
+measured locally at about 80 MB backend memory. An address may open twice its
+WebSocket share at once, so a lecture can connect and immediately reconnect after a
+restart or Wi-Fi drop; the allowance for one such wave refills in 30 s. Run the 50-reader test
 from a single public IP. The shared encoded-page cache targets
 16 MB, retaining at most one oversized page (page limit 64 MB). Limits are
 application bounds, not a guarantee against denial of service.

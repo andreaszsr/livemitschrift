@@ -79,6 +79,8 @@ system does not support collaborative editing.
     samples/s) before they are stored; strokes still start and end at the
     reported positions.
 - **Rendering.** Strokes are smoothed when drawn; the stored points stay unchanged.
+  - Calligraphy ink stores its nib angle per stroke (`nibAngle`). `nib.ts` derives
+    the filled shape from the points for canvas, thumbnails and PDF export.
   - Page grid: a CSS background layer below the PDF and ink canvases, sized in
     container query units of the paper, so it zooms without redrawing
     (`GridLayer` in `packages/ui`, shared by editor and reader view). The grid is
@@ -131,6 +133,8 @@ system does not support collaborative editing.
   acknowledges it. Retries are idempotent.
 - **Credentials.** Publisher keys are optionally stored in the macOS Keychain.
   - Automatic startup reads only silently and never shows Keychain UI.
+  - After an explicit load that needed approval, the app replaces the entry, so
+    the running build becomes its creator and later starts read it silently.
   - If approval is needed, publishing waits until the user explicitly loads the
     key or enters it.
 

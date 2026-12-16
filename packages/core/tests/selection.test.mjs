@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampOffset, lassoSelection, pasteStrokes, pointInPolygon, strokeBounds, translateStrokes } from '../dist/index.js';
+import { clampOffset, lassoSelection, rectangleOutline, pasteStrokes, pointInPolygon, strokeBounds, translateStrokes } from '../dist/index.js';
 
 const stroke = (id, points, order = 0, extra = {}) => ({id, order, color: '#243147', width: 4, complete: true, points: points.map(([x, y]) => ({x, y, pressure: .5})), ...extra});
 const square = [{x: 0, y: 0}, {x: 100, y: 0}, {x: 100, y: 100}, {x: 0, y: 100}];
@@ -44,4 +44,15 @@ test('pasted strokes get new ids and consecutive orders in their original order'
   const pasted = pasteStrokes([stroke('b', [[50, 50]], 9), stroke('a', [[10, 10]], 2)], {x: 20, y: 20}, {width: 1200, height: 1600}, 40, () => `new-${++n}`);
   assert.deepEqual(pasted.map(s => [s.id, s.order, s.points[0].x]), [['new-1', 40, 30], ['new-2', 41, 70]]);
   assert.ok(pasted.every(s => s.complete));
+});
+
+test('a rectangle dragged in any direction selects the same strokes', () => {
+  const stroke = (id, ...points) => ({id, color: '#000000', width: 2, complete: true, points: points.map(([x, y]) => ({x, y, pressure: .5}))});
+  const strokes = [stroke('inside', [20, 20], [40, 40]), stroke('mostly', [50, 50], [90, 90], [130, 130]), stroke('touching', [90, 90], [150, 90], [200, 90]), stroke('outside', [200, 200])];
+  const corners = [[10, 10], [100, 100]];
+  for (const [ax, bx] of [[0, 1], [1, 0]]) for (const [ay, by] of [[0, 1], [1, 0]]) {
+    const outline = rectangleOutline({x: corners[ax][0], y: corners[ay][1]}, {x: corners[bx][0], y: corners[by][1]});
+    assert.deepEqual(lassoSelection(strokes, outline).map(item => item.id), ['inside', 'mostly']);
+  }
+  assert.deepEqual(lassoSelection(strokes, rectangleOutline({x: 20, y: 20}, {x: 20, y: 20})), []);
 });

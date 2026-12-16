@@ -113,6 +113,7 @@ export function validNoteStroke(value: unknown, height = MAX_DOCUMENT_HEIGHT): v
         && typeof value.width === "number" && Number.isFinite(value.width) && value.width >= .5 && value.width <= 20
         && Number.isSafeInteger(value.order) && (value.order as number) >= 0 && typeof value.complete === "boolean"
         && (value.highlighter === undefined || value.highlighter === true)
+        && (value.nibAngle === undefined || (typeof value.nibAngle === "number" && value.nibAngle >= 0 && value.nibAngle < 180 && value.highlighter === undefined))
         && Array.isArray(value.points) && value.points.length > 0 && value.points.length <= 100000 && value.points.every(point => validNotePoint(point, height));
 }
 export function validPageEdit(value: unknown): value is PageEdit {

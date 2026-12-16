@@ -53,7 +53,10 @@ class ClientShares:
         self.held: Counter[tuple[str, str]] = Counter()
 
     def allows(self, kind: str, client: str, total: int) -> bool:
-        return self.held[kind, client] < max(1, total * self.percent // 100)
+        return self.held[kind, client] < self.limit(total)
+
+    def limit(self, total: int) -> int:
+        return max(1, total * self.percent // 100)
 
     def add(self, kind: str, client: str) -> None:
         self.held[kind, client] += 1
@@ -70,6 +73,10 @@ class PublicGuard:
         self.connections = self.readers = self.http_active = 0
         self.shares = ClientShares(settings.client_share_percent)
         self.peers: OrderedDict[str, tuple[Bucket, Bucket]] = OrderedDict()
+        # A whole lecture may share one address (NAT). Admit the first connect plus a full
+        # reconnect of everyone that address may hold at once, and refill a wave in 30 s.
+        wave = self.shares.limit(settings.max_connections)
+        self.socket_rate, self.socket_burst = max(2, wave / 30), max(150, 2 * wave)
         self.global_http = Bucket(500, 3000)
         self.http_slots = asyncio.Semaphore(settings.max_http)
         digest = base64.b64encode(hashlib.sha256(import_map.encode()).digest()).decode()
@@ -126,7 +133,7 @@ class PublicGuard:
                 await self.reject(scope, receive, send, 403)
                 return
         peer = client_key(scope.get('client', ('unknown',))[0])
-        buckets = self.peers.pop(peer, None) or (Bucket(200, 2000), Bucket(2, 150))
+        buckets = self.peers.pop(peer, None) or (Bucket(200, 2000), Bucket(self.socket_rate, self.socket_burst))
         self.peers[peer] = buckets
         while len(self.peers) > 1024:
             self.peers.popitem(last=False)

@@ -36,6 +36,9 @@ pub struct Stroke {
     /// Semi-transparent marker ink; absent for normal pen strokes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     highlighter: Option<bool>,
+    /// Edge angle of a broad calligraphy nib in degrees; absent for round pens and markers.
+    #[serde(default, rename = "nibAngle", skip_serializing_if = "Option::is_none")]
+    nib_angle: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -244,6 +247,7 @@ fn validate_stroke(stroke: &Stroke, page: &PageSize) -> StorageResult<()> {
     // `highlighter` is either absent or true, matching the server's wire format.
     if stroke.id.is_empty() || stroke.id.len() > 128 || !stroke.complete || stroke.points.is_empty()
         || stroke.highlighter == Some(false)
+        || stroke.nib_angle.is_some_and(|angle| !(0.0..180.0).contains(&angle) || stroke.highlighter.is_some())
         || !stroke.width.is_finite() || stroke.width <= 0.0
         || stroke.color.len() != 7 || !stroke.color.starts_with('#')
         || !stroke.color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)

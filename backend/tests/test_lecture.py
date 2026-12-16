@@ -2,10 +2,12 @@
 import hashlib
 
 import pytest
+from pydantic import ValidationError
 from clients import AuthorizedClient as TestClient, connect
 from starlette.websockets import WebSocketDisconnect
 
 from app.main import create_app
+from app.notebook import Stroke
 from fixtures import IDENTITY, SECRET, stroke
 from test_paged import edit, hello, recover, subscribe
 
@@ -61,6 +63,26 @@ def test_highlighter_strokes_round_trip_and_pen_strokes_stay_unchanged(tmp_path)
         assert saved[0]['highlighter'] is True
         pen = client.get(f'/api/notebook/{IDENTITY}/page/a/export').json()['strokes'][0]
         assert 'highlighter' not in pen
+
+
+def test_calligraphy_strokes_round_trip_and_pen_strokes_stay_unchanged(tmp_path):
+    nib = {**stroke('nib', 1), 'nibAngle': 45}
+    with TestClient(create_app(tmp_path)) as client:
+        context, writer = published(client)
+        try:
+            writer.send_json(edit(page='b', inserted=[nib]))
+            assert writer.receive_json() == {'type': 'ack', 'sequence': 1}
+        finally:
+            context.__exit__(None, None, None)
+        assert client.get(f'/api/notebook/{IDENTITY}/page/b/export').json()['strokes'][0]['nibAngle'] == 45
+        pen = client.get(f'/api/notebook/{IDENTITY}/page/a/export').json()['strokes'][0]
+        assert not {'nibAngle', 'nib_angle'} & pen.keys()
+
+
+@pytest.mark.parametrize('fields', [{'nibAngle': -1}, {'nibAngle': 180}, {'nibAngle': 45, 'highlighter': True}])
+def test_invalid_calligraphy_strokes_are_rejected(fields):
+    with pytest.raises(ValidationError):
+        Stroke.model_validate({**stroke('nib', 1), **fields})
 
 
 def test_reader_over_its_request_budget_may_reconnect(tmp_path):

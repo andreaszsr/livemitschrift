@@ -1,6 +1,6 @@
-import { PDFDocument, PDFHexString, PDFName, PDFNumber, PDFString, StandardFonts, LineCapStyle, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, degrees } from 'pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, PDFNumber, PDFString, StandardFonts, LineCapStyle, LineJoinStyle, clip, endPath, popGraphicsState, pushGraphicsState, rectangle, rgb, degrees, setLineJoin } from 'pdf-lib';
 import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib';
-import { gridSpacingUnits, HIGHLIGHTER_OPACITY, linkParts, measureText, notebookPdfPlacement, pressureWidth, textBoxLayout, textFontHasCharacter } from '@livemitschrift/core';
+import { gridSpacingUnits, HIGHLIGHTER_OPACITY, linkParts, measureText, notebookPdfPlacement, pressureWidth, textBoxLayout, textFontHasCharacter, nibQuads, nibThickness } from '@livemitschrift/core';
 import fontkit from '@pdf-lib/fontkit';
 import type { Grid, NotePage, Topic } from '@livemitschrift/core';
 import { text as t } from './messages.js';
@@ -180,6 +180,16 @@ function drawInk(target: PDFPage, page: NotePage, offset: number): void {
             const path = stroke.points.map((point, index) => `${index ? 'L' : 'M'}${point.x} ${point.y - offset}`).join(' ') + (stroke.points.length === 1 ? ` L${stroke.points[0]!.x} ${stroke.points[0]!.y - offset}` : '');
             target.drawSvgPath(path, { x: MARGIN, y: A4[1] - MARGIN, scale: SCALE, borderColor: color, borderWidth: stroke.width,
                 borderOpacity: HIGHLIGHTER_OPACITY, borderLineCap: LineCapStyle.Round });
+            continue;
+        }
+        if (stroke.nibAngle !== undefined) {
+            // The same quads as on screen, as one path; quads of other slices are left out.
+            const path = nibQuads(stroke).filter(quad => quad.some(corner => corner.y + stroke.width >= offset) && quad.some(corner => corner.y - stroke.width <= offset + EXPORT_SLICE_HEIGHT))
+                .map(quad => `${quad.map((corner, index) => `${index ? 'L' : 'M'}${corner.x} ${corner.y - offset}`).join(' ')} Z`).join(' ');
+            if (!path) continue;
+            target.pushOperators(pushGraphicsState(), setLineJoin(LineJoinStyle.Round));
+            target.drawSvgPath(path, {x: MARGIN, y: A4[1] - MARGIN, scale: SCALE, color, borderColor: color, borderWidth: nibThickness(stroke.width), borderLineCap: LineCapStyle.Round});
+            target.pushOperators(popGraphicsState());
             continue;
         }
         for (let index = 0; index < stroke.points.length; index++) {
