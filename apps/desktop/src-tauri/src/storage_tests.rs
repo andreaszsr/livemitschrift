@@ -15,7 +15,7 @@ impl Drop for TestDirectory {
     fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap(); }
 }
 fn stroke(id: &str) -> Stroke {
-    Stroke { id: id.into(), color: "#243147".into(), width: 3.5, complete: true, order: None, highlighter: None,
+    Stroke { id: id.into(), color: "#243147".into(), width: 3.5, complete: true, order: None, highlighter: None, nib_angle: None,
         points: vec![Point { x: 20.123456789012344, y: 1599.875, pressure: 0.01 }, Point { x: 1200.0, y: 0.0, pressure: 0.9876543210987654 }] }
 }
 
@@ -532,4 +532,21 @@ fn text_box_edits_are_validated_stored_idempotently_and_backed_up() {
     let restored = db.notebook(&copy).unwrap().notebook.topics[0].pages[0].texts.clone();
     assert_eq!(restored.len(), 1);
     assert_eq!(PageText { id: "note".into(), ..restored[0].clone() }, text_box("note", "Neu", 0));
+}
+
+#[test]
+fn calligraphy_strokes_survive_storage_and_backup_and_round_strokes_stay_unchanged() {
+    let directory = TestDirectory::new();
+    let mut db = Database::open(&directory.database()).unwrap();
+    let edit = |id: &str, ink: Stroke| PageEdit { insert_images: vec![], remove_images: vec![], insert_texts: vec![], remove_texts: vec![], id: id.into(), page_id: PAGE_ID.into(), insert: vec![ink], remove: vec![], height: 1600.0 };
+    let nib = Stroke { order: Some(0), nib_angle: Some(45.0), ..stroke("nib") };
+    db.edit_page(&edit("insert-nib", nib.clone())).unwrap();
+    for (index, bad) in [Stroke { nib_angle: Some(180.0), ..stroke("bad") }, Stroke { nib_angle: Some(-1.0), ..stroke("bad") }, Stroke { nib_angle: Some(45.0), highlighter: Some(true), ..stroke("bad") }].into_iter().enumerate() {
+        assert!(db.edit_page(&edit(&format!("bad-{index}"), Stroke { order: Some(1), ..bad })).is_err());
+    }
+    assert_eq!(db.outgoing_changes(DOCUMENT_ID, 0).unwrap()[0].change["edit"]["insert"][0]["nibAngle"], 45.0);
+    let backup = db.backup_notebook(DOCUMENT_ID).unwrap();
+    let copy = db.restore_notebook(&backup).unwrap();
+    assert_eq!(db.notebook(&copy).unwrap().notebook.topics[0].pages[0].strokes[0].nib_angle, Some(45.0));
+    assert!(serde_json::to_value(stroke("round")).unwrap().get("nibAngle").is_none());
 }

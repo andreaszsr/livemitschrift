@@ -1,4 +1,4 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
+import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, NIB_ANGLE, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
 import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
@@ -196,7 +196,8 @@ class Editor {
                 this.status();
         }, createStrokeId, () => this.drawingTool === 'highlighter'
             ? { color: this.pen.markerColor, width: this.pen.markerWidth, order: this.current.nextOrder++, highlighter: true }
-            : { color: this.color, width: this.width, order: this.current.nextOrder++ });
+            : this.pen.calligraphy ? { color: this.color, width: this.pen.nibWidth, order: this.current.nextOrder++, nibAngle: NIB_ANGLE }
+                : { color: this.color, width: this.width, order: this.current.nextOrder++ });
         const handlers: InputHandlers = { enabled: () => this.ready && !this.busy && !this.closing, start: point => {
                 this.metrics.accept([point], this.renderer.pixelsPerUnit, true);
                 // A tap outside the box being edited only ends the editing.
@@ -1109,15 +1110,32 @@ class Editor {
             run: () => { this.shapeKind = kind; this.preference('shape-kind', kind); this.selectTool('shape'); },
         })));
     }
-    /** The width button's menu: the pen (or, while marking, the marker) widths. */
+    /** Widths of the tool being used; shapes are always drawn with the round pen. */
+    private widthChoice(): {kind: string; widths: number[]; width: number; choose(width: number): void} {
+        if (this.drawingTool === 'highlighter')
+            return {kind: t().markerWidth, widths: this.pen.markerWidths, width: this.pen.markerWidth, choose: width => this.chooseMarker(this.pen.markerColor, width)};
+        if (this.pen.calligraphy && this.drawingTool !== 'shape')
+            return {kind: t().nibWidth, widths: this.pen.nibWidths, width: this.pen.nibWidth, choose: width => { this.pen.nibWidth = width; this.choosePen(this.color, this.width); }};
+        return {kind: t().strokeWidth, widths: this.pen.widths, width: this.width, choose: width => this.choosePen(this.color, width)};
+    }
+    /** The pen button's menu: round pen or calligraphy nib. */
+    private penMenu(): void {
+        this.input.finish();
+        const choice = (calligraphy: boolean, label: string, description: string, icon: string) => ({label, description, icon, checked: calligraphy === this.pen.calligraphy, value: calligraphy ? 'calligraphy' : 'round',
+            run: () => { this.pen.calligraphy = calligraphy; this.choosePen(this.color, this.width); }});
+        openActionMenu(actionAnchor('pen'), t().choosePenKind, [
+            choice(false, t().roundPen, t().roundPenChoice, 'pen'),
+            choice(true, t().calligraphyPen, t().calligraphyPenChoice, 'nib'),
+        ]);
+    }
+    /** The width button's menu: the widths of the pen, the nib or the marker. */
     private widthMenu(): void {
         this.input.finish();
-        const marking = this.drawingTool === 'highlighter', widths = marking ? this.pen.markerWidths : this.pen.widths, current = marking ? this.pen.markerWidth : this.width;
-        const kind = marking ? t().markerWidth : t().strokeWidth;
+        const {kind, widths, width: current, choose} = this.widthChoice(), marking = this.drawingTool === 'highlighter';
         openActionMenu(actionAnchor('width'), kind, widths.map((width, index) => ({
             label: t().widthValue(kind, formatNumber(width)), strokeWidth: width, checked: width === current, value: String(index),
             description: marking ? t().markerWidthChoice(formatNumber(width)) : t().penWidthChoice(formatNumber(width)),
-            run: () => marking ? this.chooseMarker(this.pen.markerColor, width) : this.choosePen(this.color, width),
+            run: () => choose(width),
         })));
     }
     private toggleSnap(): void {
@@ -1160,7 +1178,8 @@ class Editor {
         this.renderer.invalidate();
         this.publisher?.publish({ type: 'ink', pageId: this.current.id, operation: { type: 'stroke_end', stroke_id: stroke.id } });
         this.publisher?.publish({ type: 'edit', edit: { id: createStrokeId(), pageId: this.current.id, insert: [], remove: [stroke.id], height: this.current.height } });
-        this.linePreview.show(start, stop, stroke.color, stroke.highlighter ? stroke.width : pressureWidth(stroke.width, start.pressure), stroke.highlighter === true);
+        if (stroke.nibAngle !== undefined) this.linePreview.showNib(start, stop, stroke.color, stroke.width, stroke.nibAngle);
+        else this.linePreview.show(start, stop, stroke.color, stroke.highlighter ? stroke.width : pressureWidth(stroke.width, start.pressure), stroke.highlighter === true);
     }
     private endHold(): void {
         window.clearTimeout(this.holdTimer);
@@ -1322,7 +1341,7 @@ class Editor {
         const descriptions: Record<string, string> = {
             undo: t().undoHint,
             redo: t().redoHint,
-            pen: t().penHint,
+            pen: this.pen.calligraphy ? t().calligraphyPenHint : t().penHint,
             highlighter: t().highlighterHint,
             lasso: t().lassoHint,
             laser: t().laserHint,
@@ -1348,11 +1367,11 @@ class Editor {
             language: t().languageHint,
         };
         const action = (id: string, label: string, name: string, run: () => void, extra: Partial<ToolbarAction> = {}): ToolbarAction => ({ id, label, description: descriptions[id], icon: name, run, disabled, group: writingActionGroup(id), ...extra });
-        const marking = this.drawingTool === 'highlighter';
+        const marking = this.drawingTool === 'highlighter', sizes = this.widthChoice(), penIcon = this.pen.calligraphy ? 'nib' : 'pen';
         this.toolbar.update([drawer, tools, navigation, indicator, connection], [
             action('undo', t().undo, 'undo', () => this.undoRedo(false), {disabled: disabled || !this.history().canUndo}),
             action('redo', t().redo, 'redo', () => this.undoRedo(true), {disabled: disabled || !this.history().canRedo}),
-            action('pen', t().pen, 'pen', () => this.selectTool('pen'), {pressed: this.drawingTool === 'pen'}),
+            action('pen', this.pen.calligraphy ? t().calligraphyPen : t().pen, penIcon, () => { if (this.tool === 'pen') this.penMenu(); else this.selectTool('pen'); }, {pressed: this.drawingTool === 'pen', menu: () => this.penMenu()}),
             action('eraser', t().eraser, 'eraser', () => this.selectTool('eraser'), {pressed: this.drawingTool === 'eraser'}),
             action('highlighter', t().highlighter, 'marker', () => this.selectTool('highlighter'), {pressed: this.drawingTool === 'highlighter'}),
             action('lasso', t().lasso, 'lasso', () => this.selectTool('lasso'), {pressed: this.drawingTool === 'lasso'}),
@@ -1364,8 +1383,8 @@ class Editor {
             action('shape', t().shape(shapeLabel(this.shapeKind)), `shape-${this.shapeKind}`, () => { if (this.tool === 'shape') this.shapeMenu(); else this.selectTool('shape'); }, {pressed: this.drawingTool === 'shape', menu: () => this.shapeMenu()}),
             action('snap', t().snap, 'snap', () => this.toggleSnap(), {pressed: this.snap}),
             // While marking, the width button and the shared color slots show the marker presets.
-            action('width', t().widthValue(marking ? t().markerWidth : t().strokeWidth, formatNumber(marking ? this.pen.markerWidth : this.width)), marking ? 'marker' : 'pen', () => this.widthMenu(),
-                {description: t().widthHint(marking ? t().markerWidth : t().strokeWidth), strokeWidth: marking ? this.pen.markerWidth : this.width, menu: () => this.widthMenu()}),
+            action('width', t().widthValue(sizes.kind, formatNumber(sizes.width)), marking ? 'marker' : penIcon, () => this.widthMenu(),
+                {description: t().widthHint(sizes.kind), strokeWidth: sizes.width, menu: () => this.widthMenu()}),
             ...(marking ? this.pen.markerColors.map((color, index) => action(`color-${index}`, t().markerColor(color), 'marker',
                 () => this.chooseMarker(color, this.pen.markerWidth), {description: t().markerColorHint(color), color, pressed: this.pen.markerColor === color}))
                 : this.pen.colors.map((color, index) => action(`color-${index}`, t().penColor(color), 'pen',

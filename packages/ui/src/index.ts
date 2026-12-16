@@ -33,6 +33,7 @@ export const icons: Record<string, string> = {
     trash: '<path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6 M12 7.5v.01"/>',
     lasso: '<path d="M7 18c-3-1-4-4-3-7 2-5 9-7 13-5 4 2 4 7 0 9-2 1-5 1-7 0" stroke-dasharray="3 2.5"/><path d="M7 18l-1 3 M7 18c1 1 1 2 0 3"/>',
+    nib: '<path d="M14 3l7 7-6 2-9 9-3-3 9-9Z M3 18l3 3 M12 9l3 3"/>',
     marker: '<path d="m9 15-3 3H3v-3l3-3 M6 12l8-8 6 6-8 8Z M3 21h18"/>',
     laser: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4 M12 18v4 M2 12h4 M18 12h4 M5 5l2.5 2.5 M16.5 16.5 19 19 M5 19l2.5-2.5 M16.5 7.5 19 5"/>',
     fullscreen: '<path d="M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5"/>',

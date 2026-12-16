@@ -287,6 +287,12 @@ gains `list --json` and `issue` as the stable interface for automation (see
 [lecturer accounts](#lecturer-accounts)); scripts should use them instead of the
 text output.
 
+Release 0.7 adds the calligraphy pen. Update the server before the desktop app: a
+0.6 server refuses calligraphy strokes; the app then says that the server needs an
+update, keeps them locally and transfers them afterwards. Desktop apps 0.6 keep
+working. A rollback to 0.6 is only possible while no notebook holds calligraphy
+strokes; otherwise restore the backup taken before the update.
+
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
 matching snapshot. Keep the publisher key stable across updates. To rotate it,

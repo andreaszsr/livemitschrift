@@ -1,4 +1,5 @@
 import { pressureWidth } from './coordinates.js';
+import { nibQuad, nibThickness } from './nib.js';
 import { HIGHLIGHTER_OPACITY } from './protocol.js';
 import type { Point, Stroke } from './protocol.js';
 
@@ -26,6 +27,25 @@ function drawHighlighter(context: CanvasRenderingContext2D, stroke: Stroke, from
   context.restore();
 }
 
+/** Broad nib ink; opaque quads meet at the nib's edge, so live segments leave no seams. */
+function drawNib(context: CanvasRenderingContext2D, stroke: Stroke, from: number, minY: number, maxY: number): void {
+  const points = stroke.points, angle = stroke.nibAngle!;
+  context.fillStyle = context.strokeStyle = stroke.color;
+  context.lineWidth = nibThickness(stroke.width);
+  context.lineJoin = context.lineCap = 'round';
+  for (let index = from; index < points.length; index++) {
+    const current = points[index]!, previous = points[index - 1] ?? current;
+    if (Math.max(previous.y, current.y) + stroke.width < minY || Math.min(previous.y, current.y) - stroke.width > maxY) continue;
+    const [first, ...rest] = nibQuad(previous, current, stroke.width, angle);
+    context.beginPath();
+    context.moveTo(first.x, first.y);
+    for (const corner of rest) context.lineTo(corner.x, corner.y);
+    context.closePath();
+    context.fill();
+    context.stroke();
+  }
+}
+
 /** Shared vector appearance for the writing canvas and small page previews. */
 export function drawStroke(
   context: CanvasRenderingContext2D,
@@ -35,6 +55,7 @@ export function drawStroke(
   maxY = Infinity,
 ): void {
   if (stroke.highlighter) { drawHighlighter(context, stroke, from); return; }
+  if (stroke.nibAngle !== undefined) { drawNib(context, stroke, from, minY, maxY); return; }
   context.fillStyle = stroke.color;
   context.strokeStyle = stroke.color;
   context.lineCap = 'round';
