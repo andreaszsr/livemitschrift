@@ -205,8 +205,9 @@ Button names are quoted as they appear in the German UI.
   dialog and by right-click. Dragging a topic reorders it.
 - **Folders.** "Neuer Ordner" creates one. Topics can be dragged onto a folder,
   within it and out of it, or moved with "Verschieben …" (including "Oberste
-  Ebene"). Deleting a folder names its topics and pages first; a folder holding
-  all topics cannot be deleted. While dragging, a field "Oberste Ebene" appears
+  Ebene"). Deleting a folder names its topics and pages first. Deleting
+  every topic (the last one, all selected, or a folder holding all) leaves one
+  blank topic; the confirmation says so. While dragging, a field "Oberste Ebene" appears
   below the list. Several topics (⌘-click, Shift-click, "Auswählen") are moved and
   deleted together. Readers see the folders, but no empty ones.
 - **Sharing.** "Link kopieren" works. The QR code can be scanned from the back of

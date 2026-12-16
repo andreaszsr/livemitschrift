@@ -1,5 +1,5 @@
 //! A sequence and outgoing change commit in the same transaction as local data.
-use super::notebooks::{new_id, random_hex, read_folders, title, validate_grid, Grid, TopicPlace, MAX_FOLDERS};
+use super::notebooks::{insert_first_topic, new_id, random_hex, read_folders, title, validate_grid, Grid, TopicPlace, MAX_FOLDERS};
 use super::*;
 use serde_json::{json, Value};
 
@@ -89,6 +89,13 @@ fn remove_topic(tx: &rusqlite::Transaction<'_>, topic: &str) -> StorageResult<()
     tx.execute("DELETE FROM topics WHERE id=?1", [topic])?;
     Ok(())
 }
+/// Remove topics; if none is left, the notebook starts again with a blank one.
+fn remove_topics(tx: &rusqlite::Transaction<'_>, book: &str, topics: &[String]) -> StorageResult<()> {
+    for topic in topics { remove_topic(tx, topic)?; }
+    let remaining: i64 = tx.query_row("SELECT count(*) FROM topics WHERE document_id=?1", [book], |r| r.get(0))?;
+    if remaining == 0 { insert_first_topic(tx, book)?; }
+    Ok(())
+}
 
 impl Database {
     pub fn sync_status(&self, id: &str) -> StorageResult<SyncStatus> {
@@ -170,7 +177,7 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-    /// Delete topics with their pages and ink, all or none. A notebook keeps at least one topic.
+    /// Delete topics with their pages and ink, all or none. Deleting every topic leaves a new blank one.
     /// The structure change is queued, so a shared server copy drops the pages too.
     pub fn delete_topics(&mut self, book: &str, topics: &[String]) -> StorageResult<()> {
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -180,10 +187,7 @@ impl Database {
         if topics.is_empty() || unique.len() != topics.len() || topics.iter().any(|topic| !existing.contains(topic)) {
             return Err("Unknown topic.".into());
         }
-        if topics.len() >= existing.len() {
-            return Err("Ein Notizbuch braucht mindestens ein Thema.".into());
-        }
-        for topic in topics { remove_topic(&tx, topic)?; }
+        remove_topics(&tx, book, topics)?;
         queue_structure(&tx, book)?;
         tx.commit()?;
         self.prune_pdfs();
@@ -221,20 +225,17 @@ impl Database {
         tx.commit()?;
         Ok(id)
     }
-    /// Delete a folder together with all its topics; the app asks first. The last topics stay.
+    /// Delete a folder together with all its topics; the app asks first.
+    /// If it held every topic, a new blank one is left on the top level.
     pub fn delete_folder(&mut self, book: &str, folder: &str) -> StorageResult<()> {
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let exists: i64 = tx.query_row("SELECT count(*) FROM folders WHERE id=?1 AND document_id=?2", params![folder, book], |r| r.get(0))?;
         if exists != 1 {
             return Err("Unknown folder.".into());
         }
-        let remaining: i64 = tx.query_row("SELECT count(*) FROM topics WHERE document_id=?1 AND folder_id IS NOT ?2", params![book, folder], |r| r.get(0))?;
-        if remaining == 0 {
-            return Err("LM:last-topic".into());
-        }
         let topics = tx.prepare("SELECT id FROM topics WHERE folder_id=?1")?
             .query_map([folder], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
-        for topic in &topics { remove_topic(&tx, topic)?; }
+        remove_topics(&tx, book, &topics)?;
         tx.execute("DELETE FROM folders WHERE id=?1", [folder])?;
         queue_structure(&tx, book)?;
         tx.commit()?;

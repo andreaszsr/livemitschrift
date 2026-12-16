@@ -95,6 +95,8 @@ system does not support collaborative editing.
     migrated additively; release 0.6 cannot open a migrated database). The topic
     order stays one list per notebook. Which folders are closed is a local
     preference. Deleting a folder deletes its topics in the same transaction.
+    A notebook is never empty: deleting every topic adds a blank one in that
+    transaction, so the protocol and the viewer need no empty state.
     Notebooks without folders keep their JSON form and their backup version (1 or 2).
   - Supported operations: whole-stroke erasing, undo/redo, lasso move,
     copy/cut/paste.

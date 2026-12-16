@@ -327,8 +327,17 @@ fn delta_status_is_stable_and_structure_operations_do_not_duplicate_ink() {
     assert_eq!(db.sync_status(DOCUMENT_ID).unwrap().first_pending,Some(2));
 }
 
+/// The notebook holds exactly one topic, new and blank, outside any folder.
+fn assert_fresh_topic(db: &Database, deleted: &str) {
+    let notebook = db.notebook(DOCUMENT_ID).unwrap().notebook;
+    assert_eq!(notebook.topics.len(), 1);
+    let topic = &notebook.topics[0];
+    assert_ne!(topic.id, deleted);
+    assert_eq!((topic.folder.as_deref(), topic.pages.len(), topic.pages[0].strokes.len()), (None, 1, 0));
+}
+
 #[test]
-fn deleting_topics_and_notebooks_removes_ink_queues_structure_and_keeps_one_of_each() {
+fn deleting_topics_and_notebooks_removes_ink_and_queues_structure() {
     let directory=TestDirectory::new();let mut db=Database::open(&directory.database()).unwrap();
     let asset=db.store_pdf(b"%PDF-1.7\ndelete\n%%EOF").unwrap();
     let topic=db.create_topic(DOCUMENT_ID,"Folien",&[Some(pdf_background(asset.clone()))]).unwrap();
@@ -336,14 +345,19 @@ fn deleting_topics_and_notebooks_removes_ink_queues_structure_and_keeps_one_of_e
     let mut ink=stroke("ink");ink.order=Some(0);
     db.edit_page(&PageEdit{insert_images:vec![],remove_images:vec![],insert_texts:vec![],remove_texts:vec![],id:"ink".into(),page_id:page.clone(),insert:vec![ink],remove:vec![],height:1600.0}).unwrap();
     let before=db.sync_status(DOCUMENT_ID).unwrap().sequence;
-    // The only remaining topic of a notebook cannot be deleted.
     db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&topic)).unwrap();
     let loaded=db.notebook(DOCUMENT_ID).unwrap();
     assert_eq!(loaded.notebook.topics.len(),1);assert!(loaded.notebook.topics.iter().all(|t|t.id!=topic));
     assert!(db.sync_status(DOCUMENT_ID).unwrap().sequence>before,"structure change is queued for a shared server copy");
     assert!(db.read_pdf(&asset).is_err(),"unreferenced PDF copy is removed");
     let last=loaded.notebook.topics[0].id.clone();
-    assert!(db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&last)).is_err());
+    // Deleting the only topic leaves a blank one, in the same synchronized change.
+    let before = db.sync_status(DOCUMENT_ID).unwrap().sequence;
+    db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&last)).unwrap();
+    assert_fresh_topic(&db, &last);
+    assert_eq!(db.sync_status(DOCUMENT_ID).unwrap().sequence, before + 1);
+    let change = db.outgoing_changes(DOCUMENT_ID, before).unwrap().remove(0).change;
+    assert_eq!(change["notebook"]["topics"].as_array().unwrap().len(), 1);
     assert!(db.delete_topics(DOCUMENT_ID, &["missing".into()]).is_err());
     // Notebooks: another one can be deleted, the last one cannot.
     let other=db.create_notebook("Numerik").unwrap();
@@ -575,13 +589,12 @@ fn folders_arrange_topics_atomically_and_are_synchronized() {
 }
 
 #[test]
-fn deleting_a_folder_deletes_its_topics_but_never_the_last_one() {
+fn deleting_a_folder_deletes_its_topics() {
     let directory = TestDirectory::new();
     let mut db = Database::open(&directory.database()).unwrap();
     let folder = db.create_folder(DOCUMENT_ID, "Teil 1").unwrap();
     let inside = || vec![TopicPlace { id: "local-topic".into(), folder: Some(folder.clone()) }];
     db.arrange_topics(DOCUMENT_ID, std::slice::from_ref(&folder), &inside()).unwrap();
-    assert_eq!(db.delete_folder(DOCUMENT_ID, &folder).unwrap_err().to_string(), "LM:last-topic");
     let kept = db.create_topic(DOCUMENT_ID, "Bleibt", &[]).unwrap();
     let mut ink = stroke("folder-ink"); ink.order = Some(0);
     db.edit_page(&PageEdit { insert_images: vec![], remove_images: vec![], insert_texts: vec![], remove_texts: vec![], id: "folder-edit".into(), page_id: PAGE_ID.into(), insert: vec![ink], remove: vec![], height: 1600.0 }).unwrap();
@@ -629,12 +642,23 @@ fn private_grids_of_earlier_releases_become_part_of_the_notebook() {
 }
 
 #[test]
+fn deleting_a_folder_with_every_topic_leaves_a_blank_one() {
+    let directory = TestDirectory::new();
+    let mut db = Database::open(&directory.database()).unwrap();
+    let folder = db.create_folder(DOCUMENT_ID, "Teil 1").unwrap();
+    db.arrange_topics(DOCUMENT_ID, std::slice::from_ref(&folder), &[TopicPlace { id: "local-topic".into(), folder: Some(folder.clone()) }]).unwrap();
+    db.delete_folder(DOCUMENT_ID, &folder).unwrap();
+    assert!(db.notebook(DOCUMENT_ID).unwrap().notebook.folders.is_empty());
+    assert_fresh_topic(&db, "local-topic");
+}
+
+#[test]
 fn several_topics_are_deleted_together_or_not_at_all() {
     let directory = TestDirectory::new();
     let mut db = Database::open(&directory.database()).unwrap();
     let (one, two) = (db.create_topic(DOCUMENT_ID, "Eins", &[]).unwrap(), db.create_topic(DOCUMENT_ID, "Zwei", &[]).unwrap());
     let sequence = db.sync_status(DOCUMENT_ID).unwrap().sequence;
-    for bad in [vec![], vec![one.clone(), "missing".into()], vec![one.clone(), one.clone()], vec!["local-topic".into(), one.clone(), two.clone()]] {
+    for bad in [vec![], vec![one.clone(), "missing".into()], vec![one.clone(), one.clone()]] {
         assert!(db.delete_topics(DOCUMENT_ID, &bad).is_err());
     }
     assert_eq!(db.notebook(DOCUMENT_ID).unwrap().notebook.topics.len(), 3);
