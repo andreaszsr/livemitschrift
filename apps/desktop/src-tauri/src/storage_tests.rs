@@ -337,14 +337,14 @@ fn deleting_topics_and_notebooks_removes_ink_queues_structure_and_keeps_one_of_e
     db.edit_page(&PageEdit{insert_images:vec![],remove_images:vec![],insert_texts:vec![],remove_texts:vec![],id:"ink".into(),page_id:page.clone(),insert:vec![ink],remove:vec![],height:1600.0}).unwrap();
     let before=db.sync_status(DOCUMENT_ID).unwrap().sequence;
     // The only remaining topic of a notebook cannot be deleted.
-    db.delete_topic(DOCUMENT_ID,&topic).unwrap();
+    db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&topic)).unwrap();
     let loaded=db.notebook(DOCUMENT_ID).unwrap();
     assert_eq!(loaded.notebook.topics.len(),1);assert!(loaded.notebook.topics.iter().all(|t|t.id!=topic));
     assert!(db.sync_status(DOCUMENT_ID).unwrap().sequence>before,"structure change is queued for a shared server copy");
     assert!(db.read_pdf(&asset).is_err(),"unreferenced PDF copy is removed");
     let last=loaded.notebook.topics[0].id.clone();
-    assert!(db.delete_topic(DOCUMENT_ID,&last).is_err());
-    assert!(db.delete_topic(DOCUMENT_ID,"missing").is_err());
+    assert!(db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&last)).is_err());
+    assert!(db.delete_topics(DOCUMENT_ID, &["missing".into()]).is_err());
     // Notebooks: another one can be deleted, the last one cannot.
     let other=db.create_notebook("Numerik").unwrap();
     db.sync_target(&other,"https://example.org",true).unwrap();
@@ -360,7 +360,7 @@ fn pdfs_still_used_by_another_topic_survive_deletion() {
     let asset=db.store_pdf(b"%PDF-1.7\nshared\n%%EOF").unwrap();
     let first=db.create_topic(DOCUMENT_ID,"A",&[Some(pdf_background(asset.clone()))]).unwrap();
     db.create_topic(DOCUMENT_ID,"B",&[Some(pdf_background(asset.clone()))]).unwrap();
-    db.delete_topic(DOCUMENT_ID,&first).unwrap();
+    db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&first)).unwrap();
     assert!(db.read_pdf(&asset).is_ok());
 }
 
@@ -500,7 +500,7 @@ fn deleting_the_last_page_using_an_image_prunes_its_file() {
     let page = db.notebook(DOCUMENT_ID).unwrap().notebook.topics[1].pages[0].id.clone();
     let asset = db.store_image(&png(8, 8)).unwrap();
     db.edit_page(&PageEdit { page_id: page, ..image_edit("on-topic", vec![image("img", &asset, 10.0, 0)], vec![]) }).unwrap();
-    db.delete_topic(DOCUMENT_ID, &topic).unwrap();
+    db.delete_topics(DOCUMENT_ID, std::slice::from_ref(&topic)).unwrap();
     assert!(db.read_image(&asset).is_err());
 }
 
@@ -626,4 +626,19 @@ fn private_grids_of_earlier_releases_become_part_of_the_notebook() {
     let copy = db.restore_notebook(&db.backup_notebook(DOCUMENT_ID).unwrap()).unwrap();
     let restored = db.notebook(&copy).unwrap().notebook;
     assert_eq!((restored.grid, restored.topics[1].grid.clone(), restored.topics[0].pages[0].grid.clone()), (grid("squares", 5), None, grid("lines", 10)));
+}
+
+#[test]
+fn several_topics_are_deleted_together_or_not_at_all() {
+    let directory = TestDirectory::new();
+    let mut db = Database::open(&directory.database()).unwrap();
+    let (one, two) = (db.create_topic(DOCUMENT_ID, "Eins", &[]).unwrap(), db.create_topic(DOCUMENT_ID, "Zwei", &[]).unwrap());
+    let sequence = db.sync_status(DOCUMENT_ID).unwrap().sequence;
+    for bad in [vec![], vec![one.clone(), "missing".into()], vec![one.clone(), one.clone()], vec!["local-topic".into(), one.clone(), two.clone()]] {
+        assert!(db.delete_topics(DOCUMENT_ID, &bad).is_err());
+    }
+    assert_eq!(db.notebook(DOCUMENT_ID).unwrap().notebook.topics.len(), 3);
+    db.delete_topics(DOCUMENT_ID, &["local-topic".into(), two]).unwrap();
+    assert_eq!(db.notebook(DOCUMENT_ID).unwrap().notebook.topics.iter().map(|topic| topic.id.clone()).collect::<Vec<_>>(), vec![one]);
+    assert_eq!(db.sync_status(DOCUMENT_ID).unwrap().sequence, sequence + 1, "one synchronized change");
 }

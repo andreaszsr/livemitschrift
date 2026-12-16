@@ -24,13 +24,20 @@ function arrangement(groups: TopicGroup[]): TopicArrangement {
 
 /** Move a topic into `folder` (null: top level), before another topic there or to the end. */
 export function moveTopic(notebook: Notebook, id: string, folder: string | null, before: string | null = null): TopicArrangement {
-  const topic = notebook.topics.find(topic => topic.id === id);
-  if (!topic) throw new Error('Unknown topic.');
-  const groups = topicGroups(notebook).map(group => ({ ...group, topics: group.topics.filter(item => item.id !== id) }));
+  return moveTopics(notebook, [id], folder, before);
+}
+
+/** Move several topics together; they keep their display order. */
+export function moveTopics(notebook: Notebook, ids: readonly string[], folder: string | null, before: string | null = null): TopicArrangement {
+  const groups = topicGroups(notebook), moving = new Set(ids), topics = groups.flatMap(group => group.topics).filter(topic => moving.has(topic.id));
+  if (!topics.length || topics.length !== moving.size) throw new Error('Unknown topic.');
   const target = groups.find(group => (group.folder?.id ?? null) === folder);
   if (!target) throw new Error('Unknown folder.');
-  const index = target.topics.findIndex(item => item.id === before);
-  target.topics.splice(index < 0 ? target.topics.length : index, 0, topic);
+  // The topic at the drop position may move itself; the next one that stays marks the place then.
+  const from = target.topics.findIndex(topic => topic.id === before);
+  const next = from < 0 ? undefined : target.topics.slice(from).find(topic => !moving.has(topic.id));
+  for (const group of groups) group.topics = group.topics.filter(topic => !moving.has(topic.id));
+  target.topics.splice(next ? target.topics.indexOf(next) : target.topics.length, 0, ...topics);
   return arrangement(groups);
 }
 

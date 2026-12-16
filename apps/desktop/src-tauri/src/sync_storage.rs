@@ -170,19 +170,20 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-    /// Delete one topic with its pages and ink. A notebook keeps at least one topic.
+    /// Delete topics with their pages and ink, all or none. A notebook keeps at least one topic.
     /// The structure change is queued, so a shared server copy drops the pages too.
-    pub fn delete_topic(&mut self, book: &str, topic: &str) -> StorageResult<()> {
+    pub fn delete_topics(&mut self, book: &str, topics: &[String]) -> StorageResult<()> {
         let tx = self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let topics: i64 = tx.query_row("SELECT count(*) FROM topics WHERE document_id=?1", [book], |r| r.get(0))?;
-        let exists: i64 = tx.query_row("SELECT count(*) FROM topics WHERE id=?1 AND document_id=?2", params![topic, book], |r| r.get(0))?;
-        if exists != 1 {
+        let existing: std::collections::HashSet<String> = tx.prepare("SELECT id FROM topics WHERE document_id=?1")?
+            .query_map([book], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let unique: std::collections::HashSet<&String> = topics.iter().collect();
+        if topics.is_empty() || unique.len() != topics.len() || topics.iter().any(|topic| !existing.contains(topic)) {
             return Err("Unknown topic.".into());
         }
-        if topics <= 1 {
+        if topics.len() >= existing.len() {
             return Err("Ein Notizbuch braucht mindestens ein Thema.".into());
         }
-        remove_topic(&tx, topic)?;
+        for topic in topics { remove_topic(&tx, topic)?; }
         queue_structure(&tx, book)?;
         tx.commit()?;
         self.prune_pdfs();

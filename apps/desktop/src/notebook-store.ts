@@ -28,7 +28,8 @@ export const createFolder = (notebookId:string,title:string):Promise<string> => 
 /** Deletes the folder and every topic in it. */
 export const deleteFolder = (notebookId:string,folderId:string):Promise<void> => invoke('delete_folder',{notebookId,folderId});
 export const arrangeTopics = (notebookId:string,arrangement:TopicArrangement):Promise<void> => invoke('arrange_topics',{notebookId,...arrangement});
-export const deleteTopic = (notebookId:string,topicId:string):Promise<void> => invoke('delete_topic',{notebookId,topicId});
+/** Deletes all given topics in one step; at least one topic must remain. */
+export const deleteTopics = (notebookId:string,topicIds:string[]):Promise<void> => invoke('delete_topics',{notebookId,topicIds});
 export const deleteNotebook = (notebookId:string):Promise<void> => invoke('delete_notebook',{notebookId});
 export const syncStatus = (notebookId:string):Promise<{sequence:number;head:string;firstPending:number|null}> => invoke('sync_status',{notebookId});
 export const syncCheckpoint = (notebookId:string):Promise<{sequence:number;head:string;notebook:Notebook;pending:number}> => invoke('sync_checkpoint',{notebookId});
