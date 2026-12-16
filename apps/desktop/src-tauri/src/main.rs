@@ -55,7 +55,7 @@ fn main() {
             notebook_commands::set_preference,
             notebook_commands::rename_item,
             notebook_commands::reorder_items,
-            notebook_commands::delete_topic,
+            notebook_commands::delete_topics,
             notebook_commands::create_folder,
             notebook_commands::delete_folder,
             notebook_commands::arrange_topics,

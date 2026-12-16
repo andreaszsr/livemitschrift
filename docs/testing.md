@@ -206,7 +206,9 @@ Button names are quoted as they appear in the German UI.
 - **Folders.** "Neuer Ordner" creates one. Topics can be dragged onto a folder,
   within it and out of it, or moved with "Verschieben …" (including "Oberste
   Ebene"). Deleting a folder names its topics and pages first; a folder holding
-  all topics cannot be deleted. Readers see the folders, but no empty ones.
+  all topics cannot be deleted. While dragging, a field "Oberste Ebene" appears
+  below the list. Several topics (⌘-click, Shift-click, "Auswählen") are moved and
+  deleted together. Readers see the folders, but no empty ones.
 - **Sharing.** "Link kopieren" works. The QR code can be scanned from the back of
   a lecture hall.
 - **Shapes.** With the Wacom: rectangle, circle, quadrant and axis cross follow
