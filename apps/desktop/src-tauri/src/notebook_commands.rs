@@ -42,8 +42,20 @@ pub async fn reorder_items(state:State<'_,PersistenceState>,notebook_id:Option<S
     persistence::with_database(state.0.clone(),move|db|db.reorder_items(notebook_id.as_deref(),&ids)).await
 }
 #[tauri::command]
-pub async fn delete_topic(state:State<'_,PersistenceState>,notebook_id:String,topic_id:String)->Result<(),String>{
-    persistence::with_database(state.0.clone(),move|db|db.delete_topic(&notebook_id,&topic_id)).await
+pub async fn delete_topics(state:State<'_,PersistenceState>,notebook_id:String,topic_ids:Vec<String>)->Result<(),String>{
+    persistence::with_database(state.0.clone(),move|db|db.delete_topics(&notebook_id,&topic_ids)).await
+}
+#[tauri::command]
+pub async fn create_folder(state:State<'_,PersistenceState>,notebook_id:String,title:String)->Result<String,String>{
+    persistence::with_database(state.0.clone(),move|db|db.create_folder(&notebook_id,&title)).await
+}
+#[tauri::command]
+pub async fn delete_folder(state:State<'_,PersistenceState>,notebook_id:String,folder_id:String)->Result<(),String>{
+    persistence::with_database(state.0.clone(),move|db|db.delete_folder(&notebook_id,&folder_id)).await
+}
+#[tauri::command]
+pub async fn arrange_topics(state:State<'_,PersistenceState>,notebook_id:String,folders:Vec<String>,topics:Vec<crate::storage::TopicPlace>)->Result<(),String>{
+    persistence::with_database(state.0.clone(),move|db|db.arrange_topics(&notebook_id,&folders,&topics)).await
 }
 #[tauri::command]
 pub async fn delete_notebook(state:State<'_,PersistenceState>,notebook_id:String)->Result<(),String>{

@@ -1,6 +1,6 @@
-import { applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, NIB_ANGLE, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer, rectangleOutline } from '@livemitschrift/core';
+import { folderOf, moveFolder, moveTopic, moveTopics, topicGroups, applyNotebookEvent, createStrokeId, imageAt, MIN_TEXT_WIDTH, normalizeText, textAt, textBoxLayout, TEXT_SIZES, MAX_PAGE_IMAGES, moveImage, placeImage, resizeImage, LINE_MIN_LENGTH_PX, SHAPE_KINDS, SHAPE_PRESSURE, shapeStrokes, snapToGrid, DrawingSession, EditHistory, findPage, hitStroke, HoldDetector, pressureWidth, straightLine, clampOffset, lassoSelection, pasteStrokes, strokeBounds, translateStrokes, InkDocument, LaserPointer, MAX_DOCUMENT_HEIGHT, MAX_PDF_BYTES, notebookPages, pageContentHeight, PAGE_SIZE, PenInput, pointerObservation, ViewportInkRenderer, NIB_ANGLE, rectangleOutline } from '@livemitschrift/core';
 import type { ImageCorner, PageImage, PageText, ShapeKind, TextSize } from '@livemitschrift/core';
-import type { InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
+import type { Folder, TopicArrangement, InputHandlers, InputObservation, NotebookSnapshot, Notebook, NotePage, PageEdit, Topic, Point, Stroke, Vector, ViewPosition } from '@livemitschrift/core';
 import { SelectionOverlay } from './selection-overlay.js';
 import { LinePreview } from './line-preview.js';
 import { ShapePreview } from './shape-preview.js';
@@ -16,7 +16,7 @@ import type { ToolbarAction } from '@livemitschrift/ui';
 import { NativePenInput, nativeInputAvailable } from './native-input.js';
 import { closeApp, copyLink, desktopStorageAvailable, openLink, openLiveViewer, readImageAsset, readPdfAsset, storeImageAsset, storePdfAsset, toggleFullscreen } from './local-store.js';
 import { encode as encodeQr } from 'uqr';
-import { acknowledgeChanges, backupNotebook, createNotebook, createTopic, deleteNotebook, deleteTopic, editPage, forgetPublisherKey, insertBlankPage, loadLibrary, loadNotebook, loadPublisherKey, outgoingChanges, renameItem, reorderItems, restoreNotebook, chooseExportFolder, exportPdfToFolder, savePublisherKey, setPreference, syncCheckpoint, syncStatus, syncTarget } from './notebook-store.js';
+import { acknowledgeChanges, arrangeTopics, createFolder, deleteFolder, backupNotebook, createNotebook, createTopic, deleteNotebook, deleteTopics, editPage, forgetPublisherKey, insertBlankPage, loadLibrary, loadNotebook, loadPublisherKey, outgoingChanges, renameItem, reorderItems, restoreNotebook, chooseExportFolder, exportPdfToFolder, savePublisherKey, setPreference, syncCheckpoint, syncStatus, syncTarget } from './notebook-store.js';
 import type { Library, NotebookLoad } from './notebook-store.js';
 import { EditQueue } from './edit-queue.js';
 import { defaultExportRange, exportFileName, parsePageRange, validExportFileName } from './export-options.js';
@@ -50,6 +50,7 @@ catch {
 type Tool = 'pen' | 'eraser' | 'highlighter' | 'laser' | 'lasso' | 'shape' | 'text';
 /** Snap spacing when the page has no visible grid. */
 const DEFAULT_SNAP_MM = 5;
+const COLLAPSED_FOLDERS_KEY = 'collapsed-folders';
 const TOOL_KEYS: Record<string, Tool> = {p: 'pen', e: 'eraser', h: 'highlighter', l: 'laser', s: 'lasso', t: 'text'};
 /** Width of a new text box in document units (about 8.4 cm on A4). */
 const NEW_TEXT_WIDTH = 480;
@@ -150,6 +151,9 @@ class Editor {
     private positions: Record<string, number> = {};
     private readonly zoom: ViewportZoom;
     private temporaryEraser = false;
+    /** Topics selected in the drawer to be moved or deleted together. */
+    private readonly markedTopics = new Set<string>();
+    private markAnchor: string | null = null;
     private viewportTimer: number | undefined;
     private latestInput: InputObservation | null = null;
     private diagnosticsFrame: number | null = null;
@@ -714,6 +718,7 @@ class Editor {
         window.addEventListener('keydown', event => {
             if (event.target instanceof Element && event.target.closest('input,select,textarea,dialog'))
                 return;
+            if (event.key === 'Escape' && this.markedTopics.size && !element('drawer').hidden) { this.unmarkTopics(); event.preventDefault(); return; }
             if (event.key === 'Escape' && (!element('tools-panel').hidden || !element('drawer').hidden)) {
                 const tools = !element('tools-panel').hidden;
                 element('tools-panel').hidden = true; element('drawer').hidden = true;
@@ -980,29 +985,55 @@ class Editor {
     }
     private manage(): void {
         const dialog=this.dialog(t().manageTitle);
-        const section=(heading:string,items:{id:string;title:string}[],book:string|null) => {
+        const section=(heading:string,items:{id:string;title:string}[]) => {
             const title=document.createElement('h3'); title.textContent=heading; dialog.append(title);
             for (const [index,item] of items.entries()) {
                 const row=document.createElement('div'); row.className='management-row';
                 const label=document.createElement('span');label.textContent=item.title; row.append(label);
                 row.append(button(t().renameItem(item.title),'pen',()=>this.askTitle(t().rename,item.title,name=>this.run(async()=>{
-                    await this.requireSaved(); await renameItem(book ?? item.id,item.id,name); await this.reloadMetadata(); this.manage();
+                    await this.requireSaved(); await renameItem(item.id,item.id,name); await this.reloadMetadata(); this.manage();
                 }),t().save)));
                 for (const delta of [-1,1]) {
                     const move=button(delta<0?t().moveUp(item.title):t().moveDown(item.title),delta<0?'up':'down',()=>this.run(async()=>{
                         await this.requireSaved(); const ids=items.map(item=>item.id); [ids[index],ids[index+delta]]=[ids[index+delta]!,ids[index]!];
-                        await reorderItems(book,ids);await this.reloadMetadata();this.manage();
+                        await reorderItems(null,ids);await this.reloadMetadata();this.manage();
                     }));
                     move.disabled=index+delta<0||index+delta>=items.length; row.append(move);
                 }
-                const remove=button(t().deleteItem(item.title),'trash',()=>book ? this.deleteTopicFlow(item.id,()=>this.manage()) : this.deleteNotebookFlow(item.id,()=>this.manage()),
-                    book ? t().deleteTopicHint : t().deleteNotebookHint);
+                const remove=button(t().deleteItem(item.title),'trash',()=>this.deleteNotebookFlow(item.id,()=>this.manage()),t().deleteNotebookHint);
                 remove.classList.add('danger'); remove.disabled=items.length<=1; row.append(remove);
                 dialog.append(row);
             }
         };
-        section(t().notebooks,this.library.notebooks,null);
-        section(t().topicsOf(this.notebook.title),this.notebook.topics,this.notebook.id);
+        section(t().notebooks,this.library.notebooks);
+        const heading = document.createElement('h3'); heading.textContent = t().topicsOf(this.notebook.title); dialog.append(heading);
+        const again = (): void => this.manage();
+        const row = (item: {id: string; title: string}, inFolder: boolean, rename: () => void, move: (step: -1 | 1) => TopicArrangement | null, remove: () => void, hint: string, removable: boolean): void => {
+            const node = document.createElement('div'); node.className = inFolder ? 'management-row in-folder' : 'management-row';
+            const label = document.createElement('span'); label.textContent = item.title;
+            node.append(label, button(t().renameItem(item.title), 'pen', rename));
+            for (const step of [-1, 1] as const) {
+                const next = move(step), control = button(step < 0 ? t().moveUp(item.title) : t().moveDown(item.title), step < 0 ? 'up' : 'down', () => this.arrange(next!, again));
+                control.disabled = !next; node.append(control);
+            }
+            const deletion = button(t().deleteItem(item.title), 'trash', remove, hint);
+            deletion.classList.add('danger'); deletion.disabled = !removable; node.append(deletion);
+            dialog.append(node);
+        };
+        const folders = this.notebook.folders ?? [];
+        for (const {folder, topics} of topicGroups(this.notebook)) {
+            if (folder) {
+                const index = folders.indexOf(folder);
+                row(folder, false, () => this.renameFolderDialog(folder, again), step => folders[index + step] ? moveFolder(this.notebook, folder.id, step) : null,
+                    () => this.deleteFolderFlow(folder.id, again), t().deleteFolderHint, true);
+                dialog.lastElementChild!.firstElementChild!.insertAdjacentHTML('beforebegin', icon('folder'));
+            }
+            // Arrows sort within the folder or the top level; moving between them happens in the drawer.
+            for (const [index, topic] of topics.entries())
+                row(topic, folder !== null, () => this.askTitle(t().rename, topic.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, topic.id, name); await this.reloadMetadata(); this.manage(); }), t().save),
+                    step => topics[index + step] ? moveTopic(this.notebook, topic.id, folder?.id ?? null, step < 0 ? topics[index - 1]!.id : topics[index + 2]?.id ?? null) : null,
+                    () => this.deleteTopicFlow([topic.id], again), t().deleteTopicHint, true);
+        }
         dialog.showModal();
     }
     private async reloadMetadata(): Promise<void> {
@@ -1025,6 +1056,8 @@ class Editor {
         this.viewport.scrollTop = (this.positions[page.id] ?? 0) * this.paper.getBoundingClientRect().width / page.width;
         this.renderer.invalidate();
         this.updateToolbar();
+        const folder = folderOf(this.notebook, page.id);
+        if (folder) this.setCollapsed(folder, false);
         this.drawer();
         element('pdf-status').textContent = page.background ? t().slide(page.background.name, page.background.pageNumber) : t().noBackground;
         void this.pdf.set(page.background).catch(error => report(t().pdfLoadFailed(errorText(error))));
@@ -1518,7 +1551,7 @@ class Editor {
     private togglePanel(id: 'drawer' | 'tools-panel'): void {
         this.input.finish();
         const open = element(id).hidden;
-        if (open && id === 'drawer') this.drawer();
+        if (open && id === 'drawer') this.unmarkTopics();
         element(id).hidden = !open;
         this.updateToolbar();
     }
@@ -1577,6 +1610,8 @@ class Editor {
     }
     private drawer(): void {
         const drawer = element('drawer');
+        for (const id of this.markedTopics) if (!this.notebook.topics.some(topic => topic.id === id)) this.markedTopics.delete(id);
+        const marking = this.markedTopics.size > 0;
         drawer.replaceChildren();
         const header = document.createElement('header');
         header.textContent = t().notebooks;
@@ -1610,59 +1645,132 @@ class Editor {
         label.className = 'drawer-title';
         label.textContent = t().topics;
         drawer.append(label);
-        // Topics can be dragged into a new order; a drag never also opens the topic.
-        let drag: {id: string; pointer: number; y: number; moving: boolean; target: number} | null = null, suppressClick = false;
-        const nodes: HTMLButtonElement[] = [];
-        const markers = (): void => { for (const item of nodes) item.classList.remove('drop-before', 'drop-after', 'dragging'); };
-        for (const topic of this.notebook.topics) {
+        // Topics can be dragged into a new order, into folders and out of them; a drag never also opens the topic.
+        // A selected topic takes the whole selection along.
+        interface Target {folder: string | null; before: string | null; node: HTMLElement; mark: 'drop-before' | 'drop-after' | 'drop-into'}
+        let drag: {id: string; ids: string[]; pointer: number; y: number; moving: boolean; target: Target | null} | null = null, suppressClick = false;
+        const nodes: {node: HTMLButtonElement; topic: Topic | null; folder: string | null}[] = [];
+        // Shown while dragging: without it, the top level is invisible when all topics are in folders.
+        const topLevel = document.createElement('div');
+        topLevel.className = 'drop-top-level';
+        const markers = (): void => { for (const node of [topLevel, ...nodes.map(item => item.node)]) node.classList.remove('drop-before', 'drop-after', 'drop-into', 'dragging'); };
+        /** Upper half of a topic: before it. Lower half: after it, in the same folder. On a folder: into it. Below everything: end of the top level. */
+        const dropTarget = (y: number): Target => {
+            if (topLevel.isConnected && (y >= topLevel.getBoundingClientRect().top || y >= nodes.at(-1)!.node.getBoundingClientRect().bottom)) return {folder: null, before: null, node: topLevel, mark: 'drop-into'};
+            const index = nodes.findIndex(({node}) => y < node.getBoundingClientRect().bottom), hit = nodes[index];
+            if (!hit) return {folder: null, before: null, node: nodes.at(-1)!.node, mark: 'drop-after'};
+            if (!hit.topic) return {folder: hit.folder, before: null, node: hit.node, mark: 'drop-into'};
+            const rect = hit.node.getBoundingClientRect(), next = nodes[index + 1];
+            if (y < rect.top + rect.height / 2) return {folder: hit.folder, before: hit.topic.id, node: hit.node, mark: 'drop-before'};
+            return {folder: hit.folder, before: next?.topic && next.folder === hit.folder ? next.topic.id : null, node: hit.node, mark: 'drop-after'};
+        };
+        const topicNode = (topic: Topic): void => {
             const node = document.createElement('button');
-            nodes.push(node);
+            nodes.push({node, topic, folder: topic.folder ?? null});
             node.type = 'button';
-            node.className = 'topic-button';
-            node.title = t().openTopic(topic.title, topic.pages.length);
+            const marked = this.markedTopics.has(topic.id);
+            node.className = topic.folder ? 'topic-button in-folder' : 'topic-button';
+            node.title = marking ? t().toggleTopic(topic.title) : t().openTopic(topic.title, topic.pages.length);
+            if (marking) node.setAttribute('aria-pressed', String(marked));
+            node.classList.toggle('marked', marked);
             node.addEventListener('contextmenu', event => this.topicMenu(event, topic.id));
-            node.addEventListener('pointerdown', event => { if (event.button === 0 && !this.busy) drag = {id: topic.id, pointer: event.pointerId, y: event.clientY, moving: false, target: -1}; });
+            node.addEventListener('pointerdown', event => { if (event.button === 0 && !this.busy) drag = {id: topic.id, ids: marked ? [...this.markedTopics] : [topic.id], pointer: event.pointerId, y: event.clientY, moving: false, target: null}; });
             node.addEventListener('pointermove', event => {
                 if (!drag || drag.id !== topic.id || event.pointerId !== drag.pointer) return;
                 if (!drag.moving && Math.abs(event.clientY - drag.y) < 6) return;
-                if (!drag.moving) { drag.moving = true; node.setPointerCapture(event.pointerId); }
-                // Insertion index: before the first topic whose vertical middle is below the pointer.
-                const index = nodes.findIndex(item => { const rect = item.getBoundingClientRect(); return event.clientY < rect.top + rect.height / 2; });
-                drag.target = index < 0 ? nodes.length : index;
-                markers(); node.classList.add('dragging');
-                if (drag.target < nodes.length) nodes[drag.target]!.classList.add('drop-before'); else nodes.at(-1)!.classList.add('drop-after');
+                if (!drag.moving) {
+                    drag.moving = true; node.setPointerCapture(event.pointerId);
+                    if (this.notebook.folders?.length) {
+                        topLevel.textContent = t().dropTopLevel(drag.ids.length);
+                        creation.before(topLevel);
+                        // Stays in view above the buttons, also in a long list.
+                        topLevel.style.bottom = `${creation.offsetHeight - 8}px`;
+                    }
+                }
+                drag.target = dropTarget(event.clientY);
+                markers();
+                for (const item of nodes) if (item.topic && drag.ids.includes(item.topic.id)) item.node.classList.add('dragging');
+                drag.target.node.classList.add(drag.target.mark);
             });
             const finish = (): void => {
-                const state = drag; drag = null; markers();
+                const state = drag; drag = null; markers(); topLevel.remove();
                 if (!state?.moving) return;
                 suppressClick = true;
-                const ids = this.notebook.topics.map(item => item.id), from = ids.indexOf(state.id);
-                ids.splice(from, 1); ids.splice(state.target > from ? state.target - 1 : state.target, 0, state.id);
-                if (ids.join() !== this.notebook.topics.map(item => item.id).join())
-                    this.run(async () => { await this.requireSaved(); await reorderItems(this.notebook.id, ids); await this.reloadMetadata(); });
+                if (state.target) this.placeTopics(state.ids, state.target.folder, state.target.before);
             };
             node.addEventListener('pointerup', finish);
-            node.addEventListener('pointercancel', () => { drag = null; markers(); });
-            node.innerHTML = icon(topic.pages.some(page => page.background) ? 'pdf' : 'blank') + `<span>${escapeHtml(topic.title)}</span><small>${topic.pages.length}</small>`;
+            node.addEventListener('pointercancel', () => { drag = null; markers(); topLevel.remove(); });
+            node.innerHTML = icon(marking ? marked ? 'checked' : 'unchecked' : topic.pages.some(page => page.background) ? 'pdf' : 'blank') + `<span>${escapeHtml(topic.title)}</span><small>${topic.pages.length}</small>`;
             if (topic.pages.some(page => page.id === this.current.id))
                 node.setAttribute('aria-current', 'page');
             node.disabled = this.busy;
-            node.addEventListener('click', () => { if (suppressClick) { suppressClick = false; return; } drawer.hidden = true; this.run(() => this.selectPage(resumePage(topic.pages, parseLastPages(this.library.preferences[LAST_PAGES_KEY]).topics[topic.id])!.id)); });
+            node.addEventListener('click', event => {
+                if (suppressClick) { suppressClick = false; return; }
+                if (this.persistent && (marking || event.metaKey || event.ctrlKey || event.shiftKey)) { this.markTopic(topic.id, event.shiftKey ? nodes.flatMap(item => item.topic ? [item.topic.id] : []) : null); return; }
+                drawer.hidden = true; this.run(() => this.selectPage(resumePage(topic.pages, parseLastPages(this.library.preferences[LAST_PAGES_KEY]).topics[topic.id])!.id)); });
             drawer.append(node);
+        };
+        const creation = document.createElement('div');
+        creation.className = 'drawer-operations drawer-create';
+        const collapsed = this.collapsedFolders();
+        for (const {folder, topics} of topicGroups(this.notebook)) {
+            if (folder) {
+                const node = document.createElement('button'), open = !collapsed.has(folder.id);
+                nodes.push({node, topic: null, folder: folder.id});
+                node.type = 'button';
+                node.className = 'folder-button';
+                node.title = t().folderButton(folder.title, topics.length);
+                node.setAttribute('aria-expanded', String(open));
+                node.innerHTML = icon('folder') + `<span>${escapeHtml(folder.title)}</span><small>${topics.length}</small>`;
+                node.disabled = this.busy;
+                node.addEventListener('click', () => {
+                    // Topics out of sight are never moved or deleted along.
+                    if (open) for (const topic of topics) this.markedTopics.delete(topic.id);
+                    this.setCollapsed(folder.id, open); this.drawer();
+                });
+                node.addEventListener('contextmenu', event => this.folderMenu(event, folder.id));
+                drawer.append(node);
+                if (!open) continue;
+            }
+            topics.forEach(topicNode);
         }
+        if (marking) { this.markedTopicsBar(creation); drawer.append(creation); return; }
         // New topics are created where topics are listed.
         const blank = button(t().newTopic, 'blank', () => { drawer.hidden = true; this.createBlankTopic(); }, t().newTopicHint);
         const pdf = button(t().topicFromPdf, 'pdf', () => { drawer.hidden = true; element<HTMLInputElement>('pdf-file').click(); }, t().topicFromPdfHint);
-        const creation = document.createElement('div');
-        creation.className = 'drawer-operations drawer-create';
-        for (const [node, label, id] of [[blank, t().newTopic, 'blank'], [pdf, t().topicFromPdf, 'import']] as const) {
+        const folder = button(t().newFolder, 'folder-plus', () => this.createFolderDialog(), t().newFolderHint);
+        for (const [node, label, id] of [[blank, t().newTopic, 'blank'], [pdf, t().topicFromPdf, 'import'], [folder, t().newFolder, 'new-folder']] as const) {
             node.append(document.createTextNode(label));
             node.dataset.action = id;
             node.disabled = !this.persistent || this.busy;
         }
-        creation.append(blank, pdf);
+        creation.append(blank, pdf, folder);
         drawer.append(creation);
     }
+    /** Add a topic to the selection or remove it; with `range` (the visible topics) select everything from the last one to it. */
+    private markTopic(id: string, range: string[] | null = null): void {
+        const from = range?.indexOf(this.markAnchor ?? '') ?? -1, to = range?.indexOf(id) ?? -1;
+        if (range && from >= 0 && to >= 0) for (const item of range.slice(Math.min(from, to), Math.max(from, to) + 1)) this.markedTopics.add(item);
+        else if (!this.markedTopics.delete(id)) this.markedTopics.add(id);
+        this.markAnchor = id;
+        this.drawer();
+    }
+    private unmarkTopics(): void { this.markedTopics.clear(); this.markAnchor = null; this.drawer(); }
+    /** Actions for the selected topics, in place of the creation buttons. */
+    private markedTopicsBar(bar: HTMLElement): void {
+        const count = document.createElement('div');
+        count.className = 'marked-count'; count.setAttribute('role', 'status');
+        count.textContent = t().markedTopics(this.markedTopics.size);
+        const move = button(t().moveTopicMenu, 'folder-move', () => this.moveTopicMenu(this.topicsMarked(), move), t().moveMarkedHint);
+        const remove = button(t().deleteMenu, 'trash', () => this.deleteTopicFlow([...this.markedTopics]), t().deleteMarkedHint);
+        const clear = button(t().unmarkTopics, 'close', () => this.unmarkTopics(), t().unmarkTopicsHint);
+        move.append(document.createTextNode(t().moveTopicMenu)); remove.append(document.createTextNode(t().deleteMenu)); clear.append(document.createTextNode(t().unmarkTopics));
+        remove.classList.add('danger');
+        move.disabled = this.busy || !this.notebook.folders?.length;
+        remove.disabled = this.busy;
+        bar.append(count, move, remove, clear);
+    }
+    private topicsMarked(): Topic[] { return this.notebook.topics.filter(topic => this.markedTopics.has(topic.id)); }
     // ---- Context menus and deletion ----------------------------------------
     /** A small menu at the pointer; closes on outside click, Escape, scroll or blur. */
     private contextMenu(event: MouseEvent, items: {label: string; icon: string; run: () => void; disabled?: boolean; danger?: boolean}[]): void {
@@ -1693,13 +1801,90 @@ class Editor {
         menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     }
     private topicMenu(event: MouseEvent, id: string): void {
-        const topic = this.notebook.topics.find(item => item.id === id);
+        const topic = this.notebook.topics.find(item => item.id === id), anchor = event.currentTarget as HTMLElement;
         if (!topic) return;
+        if (this.markedTopics.has(id)) {
+            this.contextMenu(event, [
+                {label: t().moveTopicMenu, icon: 'folder-move', disabled: !this.notebook.folders?.length, run: () => this.moveTopicMenu(this.topicsMarked(), anchor)},
+                {label: t().unmarkTopics, icon: 'close', run: () => this.unmarkTopics()},
+                {label: t().deleteMenu, icon: 'trash', danger: true, run: () => this.deleteTopicFlow([...this.markedTopics])},
+            ]);
+            return;
+        }
         this.contextMenu(event, [
             {label: t().open, icon: 'pdf', run: () => { element('drawer').hidden = true; this.run(() => this.selectPage(topic.pages[0]!.id)); }},
             {label: t().renameMenu, icon: 'pen', run: () => this.askTitle(t().renameTopic, topic.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, topic.id, name); await this.reloadMetadata(); }), t().save)},
-            {label: t().deleteMenu, icon: 'trash', danger: true, disabled: this.notebook.topics.length <= 1, run: () => this.deleteTopicFlow(topic.id)},
+            {label: t().markTopic, icon: 'checked', run: () => this.markTopic(topic.id)},
+            {label: t().moveTopicMenu, icon: 'folder-move', disabled: !this.notebook.folders?.length, run: () => this.moveTopicMenu([topic], anchor)},
+            {label: t().deleteMenu, icon: 'trash', danger: true, run: () => this.deleteTopicFlow([topic.id])},
         ]);
+    }
+    private moveTopicMenu(topics: Topic[], anchor: HTMLElement): void {
+        const ids = topics.map(topic => topic.id), single = topics.length === 1 ? topics[0]! : null;
+        openActionMenu(anchor, single ? t().moveTopicTitle(single.title) : t().moveTopicsTitle(topics.length), [
+            ...(this.notebook.folders ?? []).map(folder => ({label: folder.title, description: single ? t().moveTopicTo(folder.title) : t().moveTopicsTo(folder.title), icon: 'folder',
+                checked: topics.every(topic => topic.folder === folder.id), value: folder.id, run: () => this.placeTopics(ids, folder.id)})),
+            {label: t().topLevel, description: single ? t().moveToTopLevel : t().moveTopicsToTopLevel, icon: 'list-edit', checked: topics.every(topic => !topic.folder), value: 'top', run: () => this.placeTopics(ids, null)},
+        ]);
+    }
+    // ---- Folders --------------------------------------------------------------
+    private placeTopics(ids: string[], folder: string | null, before: string | null = null): void {
+        // Topics dropped onto a closed folder must not seem lost.
+        if (folder) this.setCollapsed(folder, false);
+        const next = moveTopics(this.notebook, ids, folder, before);
+        this.unmarkTopics();
+        this.arrange(next);
+    }
+    private arrange(next: TopicArrangement, after?: () => void): void {
+        if (JSON.stringify(next) === JSON.stringify({folders: (this.notebook.folders ?? []).map(folder => folder.id), topics: this.notebook.topics.map(topic => ({id: topic.id, folder: topic.folder ?? null}))})) return;
+        this.run(async () => { await this.requireSaved(); await arrangeTopics(this.notebook.id, next); await this.reloadMetadata(); after?.(); });
+    }
+    /** Closed folders are a local view preference, never synchronized. */
+    private collapsedFolders(): Set<string> {
+        const value = parse(this.library.preferences[COLLAPSED_FOLDERS_KEY]);
+        return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []);
+    }
+    private setCollapsed(id: string, collapsed: boolean): void {
+        const folders = this.collapsedFolders();
+        if (folders.has(id) === collapsed) return;
+        if (collapsed) folders.add(id); else folders.delete(id);
+        this.preference(COLLAPSED_FOLDERS_KEY, JSON.stringify([...folders].slice(-500)));
+    }
+    private createFolderDialog(after?: () => void): void {
+        this.askTitle(t().newFolder, t().newFolder, name => this.run(async () => { await this.requireSaved(); await createFolder(this.notebook.id, name); await this.reloadMetadata(); after?.(); }));
+    }
+    private renameFolderDialog(folder: Folder, after?: () => void): void {
+        this.askTitle(t().renameFolder, folder.title, name => this.run(async () => { await this.requireSaved(); await renameItem(this.notebook.id, folder.id, name); await this.reloadMetadata(); after?.(); }), t().save);
+    }
+    private folderMenu(event: MouseEvent, id: string): void {
+        const folders = this.notebook.folders ?? [], index = folders.findIndex(item => item.id === id), folder = folders[index];
+        if (!folder) return;
+        this.contextMenu(event, [
+            {label: t().renameMenu, icon: 'pen', run: () => this.renameFolderDialog(folder)},
+            {label: t().moveFolderUp, icon: 'up', disabled: index === 0, run: () => this.arrange(moveFolder(this.notebook, id, -1))},
+            {label: t().moveFolderDown, icon: 'down', disabled: index === folders.length - 1, run: () => this.arrange(moveFolder(this.notebook, id, 1))},
+            {label: t().deleteMenu, icon: 'trash', danger: true, run: () => this.deleteFolderFlow(id)},
+        ]);
+    }
+    /** Deletes the folder with its topics, after asking. */
+    private deleteFolderFlow(id: string, after?: () => void): void {
+        const folder = this.notebook.folders?.find(item => item.id === id);
+        if (!folder) return;
+        const inside = this.notebook.topics.filter(topic => topic.folder === id), pages = inside.flatMap(topic => topic.pages);
+        void this.confirmDelete(t().deleteFolderTitle(folder.title),
+            t().deleteFolderText(inside.length, pages.length) + (inside.length && this.enabledBooks.has(this.notebook.id) ? t().deleteFolderShared : '') + this.freshTopicNote(inside)).then(answer => {
+            if (!answer) return;
+            this.run(async () => {
+                await this.requireSaved();
+                const wasCurrent = pages.some(page => page.id === this.current.id);
+                await deleteFolder(this.notebook.id, id);
+                this.setCollapsed(id, false);
+                this.loaded = await loadNotebook(this.notebook.id);
+                this.display(wasCurrent ? notebookPages(this.notebook)[0]! : findPage(this.notebook, this.current.id));
+                this.publisher?.refresh();
+                after?.();
+            });
+        });
     }
     private notebookMenu(event: MouseEvent, id: string): void {
         const book = this.library.notebooks.find(item => item.id === id);
@@ -1735,17 +1920,23 @@ class Editor {
             document.body.append(dialog); dialog.showModal(); cancel.focus();
         });
     }
-    private deleteTopicFlow(id: string, after?: () => void): void {
-        const topic = this.notebook.topics.find(item => item.id === id);
-        if (!topic || this.notebook.topics.length <= 1) { report(t().topicRequired); return; }
-        const shared = this.enabledBooks.has(this.notebook.id);
-        void this.confirmDelete(t().deleteTopicTitle(topic.title),
-            t().deleteTopicText(topic.pages.length) + (shared ? t().deleteTopicShared : '')).then(answer => {
+    /** The storage layer adds a blank topic when none would be left; the confirmation says so. */
+    private freshTopicNote(deleted: Topic[]): string {
+        return deleted.length === this.notebook.topics.length ? t().freshTopicNote : '';
+    }
+    private deleteTopicFlow(ids: string[], after?: () => void): void {
+        const topics = this.notebook.topics.filter(item => ids.includes(item.id)), pages = topics.flatMap(topic => topic.pages);
+        if (!topics.length) return;
+        const shared = this.enabledBooks.has(this.notebook.id), single = topics.length === 1 ? topics[0]! : null;
+        const titles = topics.slice(0, 10).map(topic => topic.title).join(', ') + (topics.length > 10 ? ' …' : '');
+        void this.confirmDelete(single ? t().deleteTopicTitle(single.title) : t().deleteTopicsTitle(topics.length),
+            (single ? t().deleteTopicText(pages.length) : t().deleteTopicsText(titles, pages.length)) + (shared ? single ? t().deleteTopicShared : t().deleteFolderShared : '') + this.freshTopicNote(topics)).then(answer => {
             if (!answer) return;
             this.run(async () => {
                 await this.requireSaved();
-                const index = this.notebook.topics.findIndex(item => item.id === id), wasCurrent = topic.pages.some(page => page.id === this.current.id);
-                await deleteTopic(this.notebook.id, id);
+                const index = this.notebook.topics.indexOf(topics[0]!), wasCurrent = pages.some(page => page.id === this.current.id);
+                await deleteTopics(this.notebook.id, topics.map(topic => topic.id));
+                this.markedTopics.clear();
                 this.library = await loadLibrary(); this.loaded = await loadNotebook(this.notebook.id);
                 const target = wasCurrent ? this.notebook.topics[Math.min(index, this.notebook.topics.length - 1)]!.pages[0]! : findPage(this.notebook, this.current.id);
                 this.display(target); this.publisher?.refresh();

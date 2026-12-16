@@ -30,6 +30,9 @@ export const icons: Record<string, string> = {
     follow: '<circle cx="12" cy="12" r="4"/><path d="M7 4a9 9 0 0 0 0 16 M17 4a9 9 0 0 1 0 16"/>',
     settings: '<path d="M3 6h18 M3 12h18 M3 18h18"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
     diagnostic: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+    folder: '<path d="M3 6h6l2 2h10v11H3Z"/>',
+    'folder-plus': '<path d="M3 6h6l2 2h10v11H3Z M12 11v5 M9.5 13.5h5"/>',
+    'folder-move': '<path d="M3 6h6l2 2h10v11H3Z M8 13.5h7 M12.5 11l2.5 2.5-2.5 2.5"/>',
     trash: '<path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6 M12 7.5v.01"/>',
     lasso: '<path d="M7 18c-3-1-4-4-3-7 2-5 9-7 13-5 4 2 4 7 0 9-2 1-5 1-7 0" stroke-dasharray="3 2.5"/><path d="M7 18l-1 3 M7 18c1 1 1 2 0 3"/>',
@@ -53,6 +56,8 @@ export const icons: Record<string, string> = {
     'page-plus': '<path d="M13 21H6V3h8l4 4v6 M14 3v4h4 M18 16v6 M15 19h6"/>',
     cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.6 4.2 4.2 0 0 0 7 18Z"/>',
     // Managing notebooks and topics: rename, sort, delete (a list being edited).
+    checked: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
+    unchecked: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
     'list-edit': '<path d="M3 6h13 M3 11h9 M3 16h6 M13 20l.7-3.2 6.4-6.4a1.5 1.5 0 0 1 2.1 2.1l-6.4 6.4Z"/>',
     'notebook-plus': '<path d="M14 21H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v8 M9 3v18 M19 15v6 M16 18h6"/>',
     toolbar: '<rect x="3" y="9" width="18" height="6" rx="2"/><path d="M7 12h.01 M12 12h.01 M17 12h.01"/>',

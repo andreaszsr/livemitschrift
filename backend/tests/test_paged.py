@@ -358,3 +358,48 @@ def test_disconnect_waits_for_in_progress_sqlite_worker_before_staging_cleanup()
         with pytest.raises(asyncio.CancelledError): await task
         assert finished.is_set()
     asyncio.run(check())
+
+
+def with_folders():
+    state = snapshot()
+    topics = state['notebook']['topics']
+    topics.append({'id': 'loose', 'title': 'Lose', 'pages': [{**topics[0]['pages'][1], 'id': 'c'}]})
+    topics[0]['folder'] = 'part-1'
+    state['notebook']['folders'] = [{'id': 'part-1', 'title': 'Teil 1'}, {'id': 'part-2', 'title': 'Leer'}]
+    return state
+
+
+def test_folders_reach_readers_and_survive_structure_changes(tmp_path):
+    with TestClient(create_app(tmp_path)) as client, connect(client, '/ws/sync/v2/publish') as writer:
+        assert hello(writer)['recover']
+        recover(writer)
+        with connect(client, f'/ws/notebook/v2/view/{IDENTITY}') as viewer:
+            plain = viewer.receive_json()['notebook']
+            assert 'folders' not in plain and 'folder' not in plain['topics'][0]
+            viewer.receive_json()
+            state = metadata(with_folders())
+            writer.send_json({'type': 'commit', 'sequence': 1, 'head': NEXT, 'change': {'type': 'structure', 'notebook': state['notebook']}})
+            assert writer.receive_json() == {'type': 'ack', 'sequence': 1}
+            changed = viewer.receive_json()['notebook']
+            assert changed['folders'] == state['notebook']['folders']
+            assert [t.get('folder') for t in changed['topics']] == ['part-1', None]
+
+
+def test_recovery_keeps_folders(tmp_path):
+    with TestClient(create_app(tmp_path)) as client, connect(client, '/ws/sync/v2/publish') as writer:
+        hello(writer)
+        recover(writer, with_folders())
+    assert PageStore(tmp_path).structure(IDENTITY)['notebook']['folders'][1]['title'] == 'Leer'
+
+
+@pytest.mark.parametrize('break_it', [
+    lambda book: book.pop('folders'),
+    lambda book: book['folders'].append(dict(book['folders'][0])),
+    lambda book: book['folders'][0].update(folder='part-2'),
+    lambda book: book['folders'][0].update(title=''),
+])
+def test_invalid_folders_are_rejected(break_it):
+    state = with_folders()
+    break_it(state['notebook'])
+    with pytest.raises(ValueError):
+        Snapshot.model_validate(state)

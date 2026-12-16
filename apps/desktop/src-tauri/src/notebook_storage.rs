@@ -8,6 +8,7 @@ pub const MAX_PAGE_IMAGES: usize = 50;
 const MIN_IMAGE_SIZE: f64 = 12.0;
 
 pub const MAX_PAGE_TEXTS: usize = 50;
+pub const MAX_FOLDERS: usize = 200;
 const MAX_TEXT_LENGTH: usize = 5000;
 const MIN_TEXT_WIDTH: f64 = 60.0;
 
@@ -52,9 +53,24 @@ pub struct NotePage {
     pub next_order: i64,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Topic { pub id: String, pub title: String, pub pages: Vec<NotePage> }
+pub struct Topic {
+    pub id: String, pub title: String, pub pages: Vec<NotePage>,
+    /// Omitted at the top level, so topics keep their previous JSON form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Folder { pub id: String, pub title: String }
+/// Target of a topic when folders and topics are arranged; no folder means top level.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TopicPlace { pub id: String, pub folder: Option<String> }
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Notebook { pub id: String, pub title: String, pub topics: Vec<Topic> }
+pub struct Notebook {
+    pub id: String, pub title: String, pub topics: Vec<Topic>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
+}
 #[derive(Debug, Serialize)]
 pub struct NotebookLoad { pub notebook: Notebook, pub secret: String }
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -82,6 +98,13 @@ pub(super) fn new_id(prefix: &str) -> StorageResult<String> { Ok(format!("{prefi
 pub(super) fn title(value: &str) -> StorageResult<()> {
     if value.trim().is_empty() || value.chars().count() > 200 { return Err("A title must contain 1 to 200 characters.".into()); } Ok(())
 }
+/// A notebook always has a topic to write on: insert the blank one it starts with.
+pub(super) fn insert_first_topic(tx: &rusqlite::Transaction<'_>, book: &str) -> StorageResult<()> {
+    let (topic, page) = (new_id("topic")?, new_id("page")?);
+    tx.execute("INSERT INTO topics(id,document_id,title,position) VALUES(?1,?2,'Mitschrift',0)", params![topic, book])?;
+    tx.execute("INSERT INTO pages(id,document_id,width,height,topic_id,title,position) VALUES(?1,?2,1200,1600,?3,'Seite 1',0)", params![page, book, topic])?;
+    Ok(())
+}
 pub(super) fn identity(value: &str) -> bool { !value.is_empty() && value.len() <= 80 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') }
 
 
@@ -105,11 +128,10 @@ impl Database {
     }
 
     pub fn create_notebook(&mut self, name: &str) -> StorageResult<String> {
-        title(name)?; let id=new_id("book")?; let topic=new_id("topic")?; let page=new_id("page")?;
+        title(name)?; let id=new_id("book")?;
         let transaction=self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute("INSERT INTO documents(id,title,secret,position) SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM documents",params![id,name,random_hex(32)?])?;
-        transaction.execute("INSERT INTO topics VALUES(?1,?2,'Mitschrift',0)",params![topic,id])?;
-        transaction.execute("INSERT INTO pages(id,document_id,width,height,topic_id,title,position) VALUES(?1,?2,1200,1600,?3,'Seite 1',0)",params![page,id,topic])?;
+        insert_first_topic(&transaction, &id)?;
         super::sync::queue_structure(&transaction, &id)?; transaction.commit()?; Ok(id)
     }
 
@@ -121,7 +143,7 @@ impl Database {
         transaction.query_row("SELECT id FROM documents WHERE id=?1",[notebook],|row|row.get::<_,String>(0))?;
         let existing:i64=transaction.query_row("SELECT count(*) FROM pages WHERE document_id=?1",[notebook],|row|row.get(0))?;
         if existing+backgrounds.len().max(1) as i64>1000{return Err("Notebook page limit reached (1000).".into());}
-        transaction.execute("INSERT INTO topics SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM topics WHERE document_id=?2",params![id,notebook,name])?;
+        transaction.execute("INSERT INTO topics(id,document_id,title,position) SELECT ?1,?2,?3,COALESCE(MAX(position)+1,0) FROM topics WHERE document_id=?2",params![id,notebook,name])?;
         let empty=[None]; let pages=if backgrounds.is_empty(){&empty[..]}else{backgrounds};
         for (index,background) in pages.iter().enumerate(){
             let height=background.as_ref().map(|pdf|(1200.0*pdf.height/pdf.width+800.0).max(1600.0)).unwrap_or(1600.0);
@@ -240,18 +262,24 @@ pub(super) fn validate_notebook_background(pdf:&PdfBackground)->StorageResult<()
 
 pub(super) fn read_notebook(connection: &Connection, id: &str) -> StorageResult<NotebookLoad> {
     let (title, secret): (String, String) = connection.query_row("SELECT title,secret FROM documents WHERE id=?1", [id], |row| Ok((row.get(0)?,row.get(1)?)))?;
-    let topics: Vec<(String,String)> = connection.prepare("SELECT id,title FROM topics WHERE document_id=?1 ORDER BY position")?
-        .query_map([id], |row| Ok((row.get(0)?,row.get(1)?)))?.collect::<Result<_, _>>()?;
+    let folders = read_folders(connection, id)?;
+    let topics: Vec<(String,String,Option<String>)> = connection.prepare("SELECT id,title,folder_id FROM topics WHERE document_id=?1 ORDER BY position")?
+        .query_map([id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<_, _>>()?;
     let mut loaded = Vec::new();
-    for (topic_id,title) in topics {
+    for (topic_id,title,folder) in topics {
         let ids = connection.prepare("SELECT id FROM pages WHERE topic_id=?1 ORDER BY position")?
             .query_map([&topic_id], |row| row.get(0))?.collect::<Result<Vec<String>, _>>()?;
         let pages = ids.iter().map(|id| read_page(connection, id)).collect::<StorageResult<Vec<_>>>()?;
         if pages.is_empty() { return Err("Stored topic has no pages.".into()); }
-        loaded.push(Topic { id: topic_id, title, pages });
+        loaded.push(Topic { id: topic_id, title, pages, folder });
     }
     if loaded.is_empty() { return Err("Stored notebook has no topics.".into()); }
-    Ok(NotebookLoad { notebook: Notebook { id: id.into(), title, topics: loaded }, secret })
+    Ok(NotebookLoad { notebook: Notebook { id: id.into(), title, topics: loaded, folders }, secret })
+}
+
+pub(super) fn read_folders(connection: &Connection, id: &str) -> StorageResult<Vec<Folder>> {
+    Ok(connection.prepare("SELECT id,title FROM folders WHERE document_id=?1 ORDER BY position")?
+        .query_map([id], |row| Ok(Folder { id: row.get(0)?, title: row.get(1)? }))?.collect::<Result<_, _>>()?)
 }
 
 fn read_page(connection: &Connection, id: &str) -> StorageResult<NotePage> {

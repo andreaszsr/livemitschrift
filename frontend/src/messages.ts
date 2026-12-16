@@ -39,6 +39,7 @@ const de = {
     // Toolbar
     strokes: (count: number) => `${count} ${count === 1 ? 'Strich' : 'Striche'}`,
     topics: 'Themen dieses Notizbuchs',
+    folderButton: (folder: string, topics: number) => `Ordner „${folder}“ auf- oder zuklappen: ${topics} ${topics === 1 ? 'Thema' : 'Themen'}.`,
     topicsHint: 'Themenübersicht öffnen oder schließen und ein anderes Thema auswählen.',
     liveView: 'Liveansicht',
     readOnly: (notebook: string) => `${notebook} · Nur lesen`,
@@ -185,6 +186,7 @@ const en: typeof de = {
     stateError: 'Live view unavailable. Please check the link and reload the page.',
     strokes: count => `${count} ${count === 1 ? 'stroke' : 'strokes'}`,
     topics: 'Topics of this notebook',
+    folderButton: (folder, topics) => `Expand or collapse folder “${folder}”: ${topics} ${topics === 1 ? 'topic' : 'topics'}.`,
     topicsHint: 'Open or close the topic overview and choose another topic.',
     liveView: 'Live view',
     readOnly: notebook => `${notebook} · Read only`,

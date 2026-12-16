@@ -138,16 +138,40 @@ class Page(MessageModel):
         return self
 
 
+class Folder(MessageModel):
+    id: Identity
+    title: Title
+
+
 class Topic(MessageModel):
     id: Identity
     title: Title
     pages: list[Page] = Field(min_length=1, max_length=1000)
+    # Folder of the topic; omitted at the top level.
+    folder: Identity | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_folder(self, handler):
+        return omit_empty_images(handler(self), "folder")
 
 
 class Notebook(MessageModel):
     id: Identity
     title: Title
     topics: list[Topic] = Field(min_length=1, max_length=1000)
+    # One level only. Omitted without folders, so such notebooks keep their JSON form.
+    folders: list[Folder] = Field(default_factory=list, max_length=200)
+
+    @model_serializer(mode="wrap")
+    def omit_folders(self, handler):
+        return omit_empty_images(handler(self), "folders")
+
+    @model_validator(mode="after")
+    def known_folders(self) -> "Notebook":
+        folders = {f.id for f in self.folders}
+        if len(folders) != len(self.folders) or any(t.folder is not None and t.folder not in folders for t in self.topics):
+            raise ValueError("Duplicate or unknown folder.")
+        return self
 
 
 class Position(MessageModel):
