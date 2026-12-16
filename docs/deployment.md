@@ -39,7 +39,7 @@ to overwrite existing deployment files or a publisher key. Edit `.env`:
 ```dotenv
 DOMAIN=notes.example.org
 ACME_EMAIL=operator@example.org
-LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.6.0
+LIVEMITSCHRIFT_IMAGE=ghcr.io/andreaszsr/livemitschrift:0.7.0
 ```
 
 Use the actual published version or its immutable `@sha256:...` digest, or a
@@ -86,10 +86,10 @@ On the server (or any machine with the same CPU architecture), from a checkout o
 the release you want to run:
 
 ```sh
-docker build -t livemitschrift:0.6.0 .
+docker build -t livemitschrift:0.7.0 .
 ```
 
-Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.6.0` in `.env` and skip
+Set `LIVEMITSCHRIFT_IMAGE=livemitschrift:0.7.0` in `.env` and skip
 `docker compose pull`. For updates, check out the new version, build with a new
 tag and change `.env` accordingly.
 
@@ -287,20 +287,16 @@ gains `list --json` and `issue` as the stable interface for automation (see
 [lecturer accounts](#lecturer-accounts)); scripts should use them instead of the
 text output.
 
-Release 0.7 adds folders for topics and shows the page grid to readers. Update the
-server before the desktop app: a 0.6 server refuses notebooks with folders or
-grids; they stay local and are transferred after the update. Grids set with
-earlier apps were private; the 0.7 app publishes them with shared notebooks.
-Desktop apps 0.6 keep working with a 0.7 server. The desktop app migrates its
-database to schema version 3, which 0.6 refuses to open, so keep a backup if you
-may return to 0.6. A server rollback to 0.6 is only possible while no notebook has
-folders or grids; otherwise restore the backup taken before the update.
-
-Release 0.7 adds the calligraphy pen. Update the server before the desktop app: a
-0.6 server refuses calligraphy strokes; the app then says that the server needs an
-update, keeps them locally and transfers them afterwards. Desktop apps 0.6 keep
-working. A rollback to 0.6 is only possible while no notebook holds calligraphy
-strokes; otherwise restore the backup taken before the update.
+Release 0.7 adds folders for topics, the calligraphy pen and the page grid for
+readers. Update the server before the desktop app: a 0.6 server refuses notebooks
+with folders, grids or calligraphy strokes; the app keeps them locally and transfers
+them after the update. Desktop apps 0.6 keep working with a 0.7 server, and
+`deploy/compose.yaml` is unchanged. Grids set with earlier apps were private; the
+0.7 app publishes them with shared notebooks. The desktop app migrates its database
+to schema version 3, which 0.6 refuses to open, so back up the notebooks before
+updating the app. A server rollback to 0.6 is only possible while no notebook has
+folders, grids or calligraphy strokes; otherwise restore the backup taken before
+the update.
 
 Never use `docker compose down --volumes` on a real installation: it deletes notes
 and certificates. For rollback use the previous image and, if schemas changed, its
