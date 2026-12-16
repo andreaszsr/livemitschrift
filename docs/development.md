@@ -39,7 +39,8 @@ rejects this origin. To publish to a remote server, use a built app.
 
 Local builds are ad-hoc signed. macOS ties Keychain access to the app's
 signature, and each ad-hoc build counts as a new app, so a rebuilt app asks for
-the stored publisher key again.
+the stored publisher key again. Load it once with "Gespeicherten Schlüssel laden";
+the app then replaces the entry and later starts of this build read it silently.
 
 You may be able to keep one identity across rebuilds with a self-signed
 code-signing certificate. Create it once in Keychain Access → Certificate
