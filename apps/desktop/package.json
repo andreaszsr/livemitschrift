@@ -17,7 +17,7 @@
     "@livemitschrift/core": "*",
     "@livemitschrift/pdf": "*",
     "@livemitschrift/ui": "*",
-    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/api": "2.13.0",
     "uqr": "0.1.3"
   }
 }
